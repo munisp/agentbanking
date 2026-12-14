@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # Database settings
     DATABASE_URL: str = "sqlite:///./offline_sync.db"
     
+    # Service settings
+    app_name: str = "offline-sync"
+
     # Logging settings
     LOG_LEVEL: str = "INFO"
     

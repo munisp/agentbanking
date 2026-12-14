@@ -170,6 +170,18 @@ class MerchantTerminal(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 # Create tables
+class OfflineQueuedPayment(Base):
+    __tablename__ = "offline_queued_payments"
+    id = Column(Integer, primary_key=True, index=True)
+    transaction_reference = Column(String, unique=True, index=True, nullable=False)
+    idempotency_key = Column(String, unique=True, index=True, nullable=True)
+    payment_json = Column(JSON, nullable=False)
+    status = Column(String, default="queued", index=True, nullable=False)
+    attempts = Column(Integer, default=0, nullable=False)
+    queued_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    synced_at = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
+
 Base.metadata.create_all(bind=engine)
 
 
@@ -245,71 +257,80 @@ _scoring_analytics: Dict[str, Any] = {
 
 
 class OfflineTransactionQueue:
-    """Local store-and-forward queue for offline POS transactions.
-    Persists queued transactions to a local JSON file so they survive restarts."""
-
-    def __init__(self, queue_file: str = ""):
-        # Durable location is operator-configurable; /tmp is not safe for queued
-        # funds because containers/pods can lose it. Default is a local data dir.
-        self.queue_file = queue_file or os.getenv(
-            "POS_OFFLINE_QUEUE_FILE", "./data/pos_offline_queue.json"
-        )
-        os.makedirs(os.path.dirname(self.queue_file) or ".", exist_ok=True)
-        self._queue: List[Dict[str, Any]] = []
-        self._load()
-
-    def _load(self):
-        try:
-            if os.path.exists(self.queue_file):
-                with open(self.queue_file, "r") as f:
-                    self._queue = json.load(f)
-                logger.info(f"Loaded {len(self._queue)} offline transactions from {self.queue_file}")
-        except Exception as e:
-            logger.warning(f"Failed to load offline queue: {e}")
-            self._queue = []
-
-    def _persist(self):
-        try:
-            with open(self.queue_file, "w") as f:
-                json.dump(self._queue, f)
-        except Exception as e:
-            logger.error(f"Failed to persist offline queue: {e}")
+    """Durable DB-backed store-and-forward queue for offline POS transactions."""
 
     def enqueue(self, payment_data: Dict[str, Any]):
-        entry = {
-            "queued_at": datetime.utcnow().isoformat(),
-            "attempts": 0,
-            "status": "queued",
-            "payment": payment_data,
-        }
-        self._queue.append(entry)
-        self._persist()
-        logger.info(f"Queued offline transaction (queue size={len(self._queue)})")
+        db = SessionLocal()
+        try:
+            entry = OfflineQueuedPayment(
+                transaction_reference=payment_data["transaction_reference"],
+                idempotency_key=payment_data.get("idempotency_key"),
+                payment_json=payment_data,
+                status="queued",
+                attempts=0,
+            )
+            db.add(entry)
+            db.commit()
+            logger.info(f"Queued offline transaction ref={entry.transaction_reference}")
+        finally:
+            db.close()
 
     def peek_all(self) -> List[Dict[str, Any]]:
-        return [e for e in self._queue if e["status"] == "queued"]
+        db = SessionLocal()
+        try:
+            rows = db.query(OfflineQueuedPayment).filter(OfflineQueuedPayment.status == "queued").order_by(OfflineQueuedPayment.queued_at).all()
+            return [
+                {
+                    "id": r.id,
+                    "status": r.status,
+                    "attempts": r.attempts,
+                    "queued_at": r.queued_at.isoformat() if r.queued_at else None,
+                    "payment": r.payment_json,
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
 
-    def mark_synced(self, index: int):
-        if 0 <= index < len(self._queue):
-            self._queue[index]["status"] = "synced"
-            self._queue[index]["synced_at"] = datetime.utcnow().isoformat()
-            self._persist()
+    def mark_synced(self, row_id: int):
+        db = SessionLocal()
+        try:
+            row = db.query(OfflineQueuedPayment).filter(OfflineQueuedPayment.id == row_id).first()
+            if row:
+                row.status = "synced"
+                row.synced_at = datetime.utcnow()
+                db.commit()
+        finally:
+            db.close()
 
-    def mark_failed(self, index: int, error: str):
-        if 0 <= index < len(self._queue):
-            self._queue[index]["attempts"] += 1
-            self._queue[index]["last_error"] = error
-            if self._queue[index]["attempts"] >= 5:
-                self._queue[index]["status"] = "permanently_failed"
-            self._persist()
+    def mark_failed(self, row_id: int, error: str):
+        db = SessionLocal()
+        try:
+            row = db.query(OfflineQueuedPayment).filter(OfflineQueuedPayment.id == row_id).first()
+            if row:
+                row.attempts += 1
+                row.last_error = error
+                if row.attempts >= 5:
+                    row.status = "permanently_failed"
+                db.commit()
+        finally:
+            db.close()
 
     def purge_synced(self):
-        self._queue = [e for e in self._queue if e["status"] not in ("synced",)]
-        self._persist()
+        db = SessionLocal()
+        try:
+            db.query(OfflineQueuedPayment).filter(OfflineQueuedPayment.status == "synced").delete()
+            db.commit()
+        finally:
+            db.close()
 
     @property
     def pending_count(self) -> int:
-        return sum(1 for e in self._queue if e["status"] == "queued")
+        db = SessionLocal()
+        try:
+            return db.query(OfflineQueuedPayment).filter(OfflineQueuedPayment.status == "queued").count()
+        finally:
+            db.close()
 
 
 class POSIntegrationService:
@@ -1731,9 +1752,7 @@ class POSIntegrationService:
                 self._is_online = True
                 logger.info(f"Connectivity restored — syncing {len(pending)} offline transactions")
 
-                for idx, entry in enumerate(self.offline_queue._queue):
-                    if entry["status"] != "queued":
-                        continue
+                for entry in pending:
                     try:
                         payment_data = entry["payment"]
                         payment_request = PaymentRequest(
@@ -1748,10 +1767,10 @@ class POSIntegrationService:
                             metadata=payment_data.get("metadata")
                         )
                         await self.process_payment(payment_request)
-                        self.offline_queue.mark_synced(idx)
+                        self.offline_queue.mark_synced(entry["id"])
                         logger.info(f"Synced offline transaction {payment_data.get('transaction_reference')}")
                     except Exception as e:
-                        self.offline_queue.mark_failed(idx, str(e))
+                        self.offline_queue.mark_failed(entry["id"], str(e))
                         logger.warning(f"Failed to sync offline transaction: {e}")
 
                 self.offline_queue.purge_synced()
@@ -1794,8 +1813,7 @@ class POSIntegrationService:
                     "queued_at": e["queued_at"],
                     "attempts": e["attempts"],
                 }
-                for e in self.offline_queue._queue
-                if e["status"] in ("queued", "permanently_failed")
+                for e in self.offline_queue.peek_all()
             ]
         }
 

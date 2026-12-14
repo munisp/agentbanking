@@ -1,6 +1,7 @@
 // React Native API Client with Security
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AnalyticsService } from '../services/AnalyticsService';
+import { OfflineService } from '../services/OfflineService';
 
 export class APIClient {
   // Base URL points to the 54Link pos-shell backend REST bridge.
@@ -94,6 +95,29 @@ export class APIClient {
       }
     }
     AnalyticsService.trackError('api_request_failed', lastError);
+
+    // Offline-first writes: idempotent mutations (Idempotency-Key present, e.g.
+    // cash-in / cash-out / transfer) are safe to replay, so on network failure
+    // we enqueue them locally instead of failing the sale. OfflineService drains
+    // the queue automatically when connectivity returns; the server dedupes on
+    // the idempotency key, so a replay can never double-charge.
+    if (method !== 'GET' && extraHeaders['Idempotency-Key']) {
+      await OfflineService.queueRequest(
+        `${this.baseURL}${endpoint}`,
+        method,
+        data,
+        headers,
+      );
+      return {
+        data: {
+          status: 'queued_offline',
+          idempotencyKey: extraHeaders['Idempotency-Key'],
+          message: 'No connectivity — payment saved on this device and will sync automatically when you are back online.',
+        },
+        status: 202,
+      };
+    }
+
     throw lastError;
   }
 

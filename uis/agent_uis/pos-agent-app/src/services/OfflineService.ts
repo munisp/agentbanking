@@ -76,6 +76,13 @@ export class OfflineService {
     };
 
     const queue = await this.getQueue();
+    // Dedupe by Idempotency-Key: a double-tap or repeated retry while offline
+    // must not enqueue the same payment twice.
+    const idemKey = headers?.['Idempotency-Key'];
+    if (idemKey && queue.some(r => r.headers?.['Idempotency-Key'] === idemKey)) {
+      console.log(`Duplicate offline request ignored (idempotency key ${idemKey})`);
+      return;
+    }
     queue.push(request);
     await this.saveQueue(queue);
   }
@@ -101,7 +108,7 @@ export class OfflineService {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 15000);
         try {
-          await fetch(request.url, {
+          const response = await fetch(request.url, {
             method: request.method,
             headers: {
               ...(request.headers || {}),
@@ -110,6 +117,11 @@ export class OfflineService {
             body: request.body ? JSON.stringify(request.body) : undefined,
             signal: controller.signal,
           });
+          // Server reached but rejected the replay (e.g. 5xx) — keep it queued.
+          // 409 = duplicate already processed server-side; safe to drop.
+          if (!response.ok && response.status !== 409) {
+            throw new Error(`Replay failed with HTTP ${response.status}`);
+          }
         } finally {
           clearTimeout(timer);
         }

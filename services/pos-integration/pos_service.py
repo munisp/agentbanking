@@ -22,7 +22,7 @@ import base64
 
 import httpx
 import pandas as pd
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, BackgroundTasks
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, BackgroundTasks, Header
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -176,13 +176,45 @@ class OfflineQueuedPayment(Base):
     transaction_reference = Column(String, unique=True, index=True, nullable=False)
     idempotency_key = Column(String, unique=True, index=True, nullable=True)
     payment_json = Column(JSON, nullable=False)
+    # queued -> processing (claimed by a drainer) -> synced | permanently_failed
     status = Column(String, default="queued", index=True, nullable=False)
     attempts = Column(Integer, default=0, nullable=False)
     queued_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    claimed_at = Column(DateTime, nullable=True)
     synced_at = Column(DateTime, nullable=True)
     last_error = Column(Text, nullable=True)
 
+
+class IdempotencyRecord(Base):
+    """Edge-level exactly-once claim for payment writes.
+
+    The write path claims the key (INSERT, unique) BEFORE doing any funds
+    movement. Concurrent duplicates either replay the stored response
+    (completed) or are rejected as in-progress (409). The unique constraint
+    is the race-safe arbiter — check-then-insert alone is not."""
+    __tablename__ = "idempotency_records"
+    id = Column(Integer, primary_key=True, index=True)
+    idempotency_key = Column(String, unique=True, index=True, nullable=False)
+    request_hash = Column(String, nullable=True)
+    status = Column(String, default="in_progress", index=True, nullable=False)  # in_progress | completed | failed
+    response_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+
 Base.metadata.create_all(bind=engine)
+# Lightweight migration for deployments that already have the queue table:
+# add claimed_at if missing (Postgres). create_all does not alter existing tables.
+try:
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as _conn:
+            _conn.exec_driver_sql(
+                "ALTER TABLE offline_queued_payments ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP NULL"
+            )
+            _conn.exec_driver_sql(
+                "ALTER TABLE offline_queued_payments ADD COLUMN IF NOT EXISTS last_error TEXT NULL"
+            )
+except Exception as _mig_err:
+    logger.warning(f"offline queue column migration skipped: {_mig_err}")
 
 
 class CircuitBreaker:
@@ -197,6 +229,16 @@ class CircuitBreaker:
         self._failure_count = 0
         self._last_failure_time: Optional[float] = None
         self._state = "closed"  # closed | open | half_open
+        # Optional zero-arg callback invoked after every state change so the
+        # service can persist breaker state (Redis) for cross-pod consistency.
+        self.on_state_change: Optional[Any] = None
+
+    def _notify(self):
+        if self.on_state_change:
+            try:
+                self.on_state_change()
+            except Exception:
+                pass
 
     @property
     def is_open(self) -> bool:
@@ -211,6 +253,7 @@ class CircuitBreaker:
     def record_success(self):
         self._failure_count = 0
         self._state = "closed"
+        self._notify()
 
     def record_failure(self):
         import time as _t
@@ -219,6 +262,7 @@ class CircuitBreaker:
         if self._failure_count >= self.failure_threshold:
             self._state = "open"
             logger.warning(f"Circuit breaker '{self.name}' OPEN after {self._failure_count} failures")
+        self._notify()
 
     def get_status(self) -> Dict[str, Any]:
         return {
@@ -259,7 +303,10 @@ _scoring_analytics: Dict[str, Any] = {
 class OfflineTransactionQueue:
     """Durable DB-backed store-and-forward queue for offline POS transactions."""
 
-    def enqueue(self, payment_data: Dict[str, Any]):
+    def enqueue(self, payment_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Idempotent enqueue: a duplicate transaction_reference (or idempotency_key)
+        returns the existing row instead of raising or double-queueing."""
+        from sqlalchemy.exc import IntegrityError
         db = SessionLocal()
         try:
             entry = OfflineQueuedPayment(
@@ -270,8 +317,84 @@ class OfflineTransactionQueue:
                 attempts=0,
             )
             db.add(entry)
-            db.commit()
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                q = db.query(OfflineQueuedPayment).filter(
+                    OfflineQueuedPayment.transaction_reference == payment_data["transaction_reference"]
+                )
+                existing = q.first()
+                if existing is None and payment_data.get("idempotency_key"):
+                    existing = db.query(OfflineQueuedPayment).filter(
+                        OfflineQueuedPayment.idempotency_key == payment_data["idempotency_key"]
+                    ).first()
+                if existing is None:
+                    raise
+                logger.info(f"Duplicate offline enqueue ignored ref={existing.transaction_reference}")
+                return {
+                    "duplicate": True,
+                    "transaction_reference": existing.transaction_reference,
+                    "status": existing.status,
+                    "attempts": existing.attempts,
+                }
             logger.info(f"Queued offline transaction ref={entry.transaction_reference}")
+            return {
+                "duplicate": False,
+                "transaction_reference": entry.transaction_reference,
+                "status": "queued",
+                "attempts": 0,
+            }
+        finally:
+            db.close()
+
+    def claim_batch(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """Atomically claim up to `limit` queued rows for this drainer.
+
+        On Postgres uses SELECT ... FOR UPDATE SKIP LOCKED so concurrently
+        running pods never claim the same row; on other dialects the
+        status transition still prevents re-claim within a single process.
+        Claimed rows move to 'processing' with claimed_at set."""
+        db = SessionLocal()
+        try:
+            q = db.query(OfflineQueuedPayment).filter(
+                OfflineQueuedPayment.status == "queued"
+            ).order_by(OfflineQueuedPayment.queued_at)
+            if db.bind.dialect.name == "postgresql":
+                q = q.with_for_update(skip_locked=True)
+            rows = q.limit(limit).all()
+            now = datetime.utcnow()
+            for r in rows:
+                r.status = "processing"
+                r.claimed_at = now
+            db.commit()
+            return [
+                {
+                    "id": r.id,
+                    "status": "processing",
+                    "attempts": r.attempts,
+                    "queued_at": r.queued_at.isoformat() if r.queued_at else None,
+                    "payment": r.payment_json,
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+
+    def requeue_stale(self, stale_minutes: int = 5) -> int:
+        """Crash recovery: rows stuck in 'processing' (claimer died mid-sync)
+        are returned to 'queued' so another drainer picks them up."""
+        db = SessionLocal()
+        try:
+            cutoff = datetime.utcnow() - timedelta(minutes=stale_minutes)
+            count = db.query(OfflineQueuedPayment).filter(
+                OfflineQueuedPayment.status == "processing",
+                OfflineQueuedPayment.claimed_at < cutoff,
+            ).update({"status": "queued", "claimed_at": None}, synchronize_session=False)
+            db.commit()
+            if count:
+                logger.warning(f"Requeued {count} stale processing rows (crashed drainer recovery)")
+            return count
         finally:
             db.close()
 
@@ -312,6 +435,9 @@ class OfflineTransactionQueue:
                 row.last_error = error
                 if row.attempts >= 5:
                     row.status = "permanently_failed"
+                else:
+                    row.status = "queued"  # release claim so it is retried
+                    row.claimed_at = None
                 db.commit()
         finally:
             db.close()
@@ -394,9 +520,15 @@ class POSIntegrationService:
             redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
             self.redis_client = await aioredis.from_url(redis_url)
             logger.info("POS Integration Service Redis connected")
+            await self._load_circuit_breaker_states()
         except Exception as e:
             logger.error(f"POS Integration Service Redis unavailable: {e}")
             self.redis_client = None
+
+        # Persist breaker state on every transition (works with or without Redis;
+        # without Redis it is a no-op and breakers stay process-local)
+        for _name, _cb in self._circuit_breakers.items():
+            _cb.on_state_change = (lambda cb: lambda: self._persist_circuit_breaker(cb))(_cb)
 
         # Offline/device loops must start even when Redis is unavailable.
         asyncio.create_task(self._device_discovery_loop())
@@ -404,6 +536,44 @@ class POSIntegrationService:
         asyncio.create_task(self._offline_sync_loop())
         logger.info("POS Integration Service initialized")
     
+    def _persist_circuit_breaker(self, cb: "CircuitBreaker"):
+        """Best-effort persistence of breaker state to Redis (1h TTL) so all
+        pods share the same open/closed view of a failing dependency."""
+        if not self.redis_client:
+            return
+        async def _save():
+            try:
+                await self.redis_client.setex(
+                    f"cb:{cb.name}", 3600,
+                    json.dumps({
+                        "state": cb._state,
+                        "failure_count": cb._failure_count,
+                        "last_failure_time": cb._last_failure_time,
+                    }),
+                )
+            except Exception:
+                pass
+        try:
+            asyncio.get_running_loop().create_task(_save())
+        except RuntimeError:
+            pass
+
+    async def _load_circuit_breaker_states(self):
+        """Restore breaker state from Redis at startup so a freshly deployed pod
+        doesn't blindly hammer a dependency another pod already found failing."""
+        if not self.redis_client:
+            return
+        for name, cb in self._circuit_breakers.items():
+            try:
+                raw = await self.redis_client.get(f"cb:{name}")
+                if raw:
+                    st = json.loads(raw)
+                    cb._state = st.get("state", "closed")
+                    cb._failure_count = st.get("failure_count", 0)
+                    cb._last_failure_time = st.get("last_failure_time")
+            except Exception as e:
+                logger.warning(f"Could not load circuit breaker state for {name}: {e}")
+
     async def _check_idempotency(self, idempotency_key: str, db) -> Optional[PaymentResponse]:
         """Check if a request with this idempotency key was already processed.
         Returns the cached response if found, None otherwise."""
@@ -456,6 +626,106 @@ class POSIntegrationService:
             await self.redis_client.setex(
                 f"idem:{idempotency_key}", 86400, json.dumps(data)
             )
+
+    # --- Edge-level exactly-once: DB claim table ---------------------------
+
+    def _claim_idempotency(self, idem_key: str, request_fingerprint: Optional[str] = None) -> str:
+        """Atomically claim an idempotency key before any funds movement.
+
+        Returns:
+          "proceed"     — this caller owns the key and must process the payment
+          "in_progress" — another caller is processing it right now
+          "completed"   — already processed; caller should replay stored response
+          "failed"      — previous attempt failed; caller may reprocess (claim renewed)
+        """
+        from sqlalchemy.exc import IntegrityError
+        db = SessionLocal()
+        try:
+            rec = IdempotencyRecord(
+                idempotency_key=idem_key,
+                request_hash=request_fingerprint,
+                status="in_progress",
+            )
+            db.add(rec)
+            try:
+                db.commit()
+                return "proceed"
+            except IntegrityError:
+                db.rollback()
+        finally:
+            db.close()
+
+        db = SessionLocal()
+        try:
+            existing = db.query(IdempotencyRecord).filter(
+                IdempotencyRecord.idempotency_key == idem_key
+            ).first()
+            if existing is None:
+                return "proceed"  # unique violation came from a race that already rolled back; retry-safe default
+            if existing.status == "completed":
+                return "completed"
+            if existing.status == "failed":
+                # Renew the claim for a retry after a failed attempt
+                existing.status = "in_progress"
+                existing.created_at = datetime.utcnow()
+                db.commit()
+                return "proceed"
+            # in_progress: stale claims older than 2 minutes are considered orphaned
+            if existing.created_at and (datetime.utcnow() - existing.created_at) > timedelta(minutes=2):
+                existing.status = "in_progress"
+                existing.created_at = datetime.utcnow()
+                db.commit()
+                logger.warning(f"Idempotency key {idem_key} had a stale in-progress claim; renewed")
+                return "proceed"
+            return "in_progress"
+        finally:
+            db.close()
+
+    def _get_idempotency_response(self, idem_key: str) -> Optional[Dict[str, Any]]:
+        db = SessionLocal()
+        try:
+            rec = db.query(IdempotencyRecord).filter(
+                IdempotencyRecord.idempotency_key == idem_key,
+                IdempotencyRecord.status == "completed",
+            ).first()
+            return rec.response_json if rec else None
+        finally:
+            db.close()
+
+    def _complete_idempotency(self, idem_key: str, response: PaymentResponse):
+        db = SessionLocal()
+        try:
+            rec = db.query(IdempotencyRecord).filter(
+                IdempotencyRecord.idempotency_key == idem_key
+            ).first()
+            if rec:
+                rec.status = "completed"
+                rec.completed_at = datetime.utcnow()
+                rec.response_json = {
+                    "transaction_id": response.transaction_id,
+                    "status": response.status.value if isinstance(response.status, TransactionStatus) else response.status,
+                    "amount": response.amount,
+                    "currency": response.currency,
+                    "authorization_code": response.authorization_code,
+                    "receipt_data": response.receipt_data,
+                    "error_message": response.error_message,
+                    "processing_time": response.processing_time,
+                }
+                db.commit()
+        finally:
+            db.close()
+
+    def _fail_idempotency(self, idem_key: str):
+        db = SessionLocal()
+        try:
+            rec = db.query(IdempotencyRecord).filter(
+                IdempotencyRecord.idempotency_key == idem_key
+            ).first()
+            if rec and rec.status == "in_progress":
+                rec.status = "failed"
+                db.commit()
+        finally:
+            db.close()
 
     async def _get_cached_score(self, cache_key: str) -> Optional[Dict[str, Any]]:
         """Check Redis for a cached scoring result."""
@@ -634,9 +904,33 @@ class POSIntegrationService:
 
             idem_key = payment_request.idempotency_key or payment_request.transaction_reference
             if idem_key:
+                # Fast path: Redis/transaction-table replay for completed payments
                 cached_response = await self._check_idempotency(idem_key, db)
                 if cached_response is not None:
                     return cached_response
+
+                # Race-safe claim: the unique INSERT arbitrates concurrent
+                # duplicates before any funds movement happens.
+                claim = self._claim_idempotency(idem_key)
+                if claim == "completed":
+                    stored = self._get_idempotency_response(idem_key)
+                    if stored:
+                        logger.info(f"Idempotency replay (claim table) for key={idem_key}")
+                        return PaymentResponse(
+                            transaction_id=stored["transaction_id"],
+                            status=TransactionStatus(stored["status"]),
+                            amount=stored["amount"],
+                            currency=stored["currency"],
+                            authorization_code=stored.get("authorization_code"),
+                            receipt_data=stored.get("receipt_data"),
+                            error_message=stored.get("error_message"),
+                            processing_time=stored.get("processing_time", 0.0),
+                        )
+                elif claim == "in_progress":
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"payment with idempotency key {idem_key} is already being processed",
+                    )
 
             transaction_id = idem_key if idem_key else str(uuid.uuid4())
 
@@ -694,16 +988,17 @@ class POSIntegrationService:
             if not terminal:
                 raise HTTPException(status_code=404, detail="Terminal not found or inactive")
             
-            # Validate payment limits
-            if payment_request.amount > terminal.transaction_limit:
+            # Validate payment limits (NULL limit = no limit configured)
+            if terminal.transaction_limit is not None and payment_request.amount > terminal.transaction_limit:
                 raise HTTPException(status_code=400, detail="Amount exceeds transaction limit")
-            
+
             # Check daily limit
-            daily_total = await self._get_daily_transaction_total(
-                payment_request.merchant_id, payment_request.terminal_id
-            )
-            if daily_total + payment_request.amount > terminal.daily_limit:
-                raise HTTPException(status_code=400, detail="Amount exceeds daily limit")
+            if terminal.daily_limit is not None:
+                daily_total = await self._get_daily_transaction_total(
+                    payment_request.merchant_id, payment_request.terminal_id
+                )
+                if daily_total + payment_request.amount > terminal.daily_limit:
+                    raise HTTPException(status_code=400, detail="Amount exceeds daily limit")
             
             # Create transaction record
             transaction = POSTransaction(
@@ -746,9 +1041,10 @@ class POSIntegrationService:
             
             db.commit()
             
-            # Cache idempotency response
+            # Cache idempotency response (Redis fast path + durable claim table)
             if idem_key:
                 await self._cache_idempotency(idem_key, response)
+                self._complete_idempotency(idem_key, response)
 
             # Attach score to response metadata if available
             if score_result and response.receipt_data:
@@ -767,16 +1063,30 @@ class POSIntegrationService:
             
             return response
             
+        except HTTPException as e:
+            db.rollback()
+            # 4xx validation failures must not hold the claim, or the client
+            # cannot retry for minutes. The 409 claim-conflict path is the
+            # exception — the other caller still owns the claim there.
+            if idem_key and getattr(e, "status_code", 500) != 409:
+                self._fail_idempotency(idem_key)
+            raise
         except Exception as e:
             db.rollback()
             logger.error(f"Payment processing failed: {e}")
-            
+
+            # Release the idempotency claim so the client may safely retry
+            if idem_key:
+                self._fail_idempotency(idem_key)
+
             # Update transaction with error
             if 'transaction' in locals():
                 transaction.status = TransactionStatus.FAILED.value
                 transaction.error_message = str(e)
                 db.commit()
-            
+
+            if isinstance(e, HTTPException):
+                raise
             raise HTTPException(status_code=500, detail=str(e))
         finally:
             db.close()
@@ -1739,14 +2049,22 @@ class POSIntegrationService:
         while True:
             try:
                 await asyncio.sleep(30)
-                pending = self.offline_queue.peek_all()
-                if not pending:
+                # Recover rows orphaned by a crashed drainer (this or another pod)
+                self.offline_queue.requeue_stale()
+
+                if self.offline_queue.pending_count == 0:
                     continue
 
                 online = await self._check_connectivity()
                 if not online:
                     self._is_online = False
                     logger.info(f"Still offline — {self.offline_queue.pending_count} transactions queued")
+                    continue
+
+                # Atomically claim a batch; SKIP LOCKED on Postgres means other
+                # pods' drainers never see these rows (no double-processing).
+                pending = self.offline_queue.claim_batch(limit=50)
+                if not pending:
                     continue
 
                 self._is_online = True
@@ -1792,10 +2110,12 @@ class POSIntegrationService:
             "customer_data": payment_request.customer_data,
             "metadata": payment_request.metadata,
         }
-        self.offline_queue.enqueue(payment_data)
+        result = self.offline_queue.enqueue(payment_data)
         return {
-            "status": "queued",
-            "message": "Payment queued for processing when connectivity is restored",
+            "status": result["status"],
+            "duplicate": result["duplicate"],
+            "message": ("Payment already queued (duplicate ignored)" if result["duplicate"]
+                        else "Payment queued for processing when connectivity is restored"),
             "queue_position": self.offline_queue.pending_count,
             "transaction_reference": payment_request.transaction_reference
         }
@@ -1908,9 +2228,16 @@ async def startup_event():
     await pos_service.initialize()
 
 @app.post("/process-payment")
-async def process_payment(request: PaymentRequestModel):
-    """Process a payment transaction"""
-    payment_request = PaymentRequest(**request.dict())
+async def process_payment(request: PaymentRequestModel, idempotency_key: Optional[str] = Header(None)):
+    """Process a payment transaction.
+
+    The Idempotency-Key header (sent by POS clients on cash-in/cash-out/
+    transfer) is honored at the edge: the first claim wins, concurrent
+    duplicates get 409, and completed duplicates replay the stored response."""
+    data = request.dict()
+    if idempotency_key and not data.get("idempotency_key"):
+        data["idempotency_key"] = idempotency_key
+    payment_request = PaymentRequest(**data)
     response = await pos_service.process_payment(payment_request)
     return asdict(response)
 
@@ -1960,9 +2287,12 @@ async def websocket_endpoint(websocket: WebSocket, terminal_id: str):
             del pos_service.active_websockets[terminal_id]
 
 @app.post("/queue-offline-payment")
-async def queue_offline_payment(request: PaymentRequestModel):
-    """Queue a payment for offline processing"""
-    payment_request = PaymentRequest(**request.dict())
+async def queue_offline_payment(request: PaymentRequestModel, idempotency_key: Optional[str] = Header(None)):
+    """Queue a payment for offline processing (idempotent on duplicate references)"""
+    data = request.dict()
+    if idempotency_key and not data.get("idempotency_key"):
+        data["idempotency_key"] = idempotency_key
+    payment_request = PaymentRequest(**data)
     return await pos_service.queue_offline_payment(payment_request)
 
 @app.get("/offline-queue-status")

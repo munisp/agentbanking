@@ -12,8 +12,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { APIClient } from '../lib/APIClient';
-const apiClient = new APIClient();
+import { apiClient } from '../lib/APIClient';
 
 
 interface FailedPayment {
@@ -39,7 +38,6 @@ export const PaymentRetryScreen = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
 
-  const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://api.54agent.io/v1';
 
   useEffect(() => {
     fetchFailedPayments();
@@ -48,11 +46,8 @@ export const PaymentRetryScreen = () => {
   const fetchFailedPayments = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`${BASE_URL}/payments/failed`);
-      if (!response.ok) {
-        throw new Error('Failed to fetch failed payments');
-      }
-      const data = await response.json();
+      const response = await apiClient.get('/payments/failed');
+      const data = response?.data ?? response;
       setFailedPayments(data.failed_payments || []);
     } catch (error) {
       // Honest failure: never substitute fabricated failed payments.
@@ -72,20 +67,13 @@ export const PaymentRetryScreen = () => {
   const handleRetry = async (payment: FailedPayment) => {
     try {
       setRetryingId(payment.id);
-      const response = await fetch(`${BASE_URL}/payments/retry`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ paymentId: payment.id }),
-      });
+      const response = await apiClient.post('/payments/retry', { paymentId: payment.id });
 
-      if (response.ok) {
+      if (response?.status >= 200 && response?.status < 300) {
         Alert.alert('Success', 'Payment retry initiated successfully.');
         setFailedPayments((prev) => prev.filter((p) => p.id !== payment.id));
       } else {
-        const errorData = await response.json();
-        Alert.alert('Retry Failed', errorData.message || 'Could not process the retry at this time.');
+        Alert.alert('Retry Failed', 'Could not process the retry at this time.');
       }
     } catch (error) {
       Alert.alert('Error', 'A network error occurred. Please try again.');

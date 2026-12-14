@@ -97,11 +97,22 @@ export class OfflineService {
 
     for (const request of queue) {
       try {
-        await fetch(request.url, {
-          method: request.method,
-          headers: request.headers,
-          body: request.body ? JSON.stringify(request.body) : undefined,
-        });
+        const token = await AsyncStorage.getItem('auth_token');
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+          await fetch(request.url, {
+            method: request.method,
+            headers: {
+              ...(request.headers || {}),
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: request.body ? JSON.stringify(request.body) : undefined,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
       } catch (error) {
         console.error('Failed to process queued request:', error);
         
@@ -113,6 +124,9 @@ export class OfflineService {
     }
 
     await this.saveQueue(failedRequests);
+    if (failedRequests.length === 0 && queue.length > 0) {
+      await this.markSynced();
+    }
   }
 
   // Data Caching

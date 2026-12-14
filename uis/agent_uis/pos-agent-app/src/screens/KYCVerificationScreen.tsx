@@ -1,4 +1,5 @@
 // SECURITY: SQL template literals in this file are for display/mock purposes only.
+import { OfflineService } from '../services/OfflineService';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -167,7 +168,7 @@ const KYCVerificationScreen: React.FC<KYCVerificationScreenProps> = () => {
   useEffect(() => {
     const checkStatus = async () => {
       // Check network status (stubbed)
-      const isConnected = true; // In a real app, use NetInfo
+      const isConnected = OfflineService.getOnlineStatus();
       setState(s => ({ ...s, isOffline: !isConnected }));
 
       // Check biometrics support

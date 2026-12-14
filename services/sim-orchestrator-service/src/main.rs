@@ -14,11 +14,13 @@
 ///   7. Parses GPS coordinates from NMEA $GPRMC or AT+CGPSINFO responses.
 
 use sim_orchestrator::conn::{select_best_conn, ConnInterface};
+use sim_orchestrator::hal_std::{SerialUartHal, StdTimerHal, SysfsGpioHal};
+use sim_orchestrator::mux::SimMux;
 use sim_orchestrator::probe::{ProbePayload, SimReading, SimSlot};
 use sim_orchestrator::scorer;
 use sim_orchestrator::wifi::{simulate_wifi_probe, WifiReading};
 use sim_orchestrator::watchdog::{
-    FailoverReason, Watchdog, WatchdogDecision, WatchdogReading,
+    FailoverReason, Watchdog, WatchdogReading,
     LATENCY_THRESHOLD_MS, LOSS_THRESHOLD_X10, WATCHDOG_INTERVAL_MS,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,6 +55,13 @@ struct Config {
     fw_version: String,
     /// Enable watchdog failover (default: true).
     watchdog_enabled: bool,
+    /// GPIO kernel pin numbers for the SIM mux select lines.
+    gpio_s0: u8,
+    gpio_s1: u8,
+    /// Steady-state switch hysteresis tuning.
+    switch_margin_pct: u16,
+    switch_confirm_cycles: u8,
+    switch_min_dwell_secs: u64,
 }
 
 impl Config {
@@ -82,6 +91,17 @@ impl Config {
             watchdog_enabled: std::env::var("SIM_WATCHDOG_ENABLED")
                 .map(|v| v != "0" && v.to_lowercase() != "false")
                 .unwrap_or(true),
+            gpio_s0: std::env::var("SIM_GPIO_S0").ok().and_then(|s| s.parse().ok()).unwrap_or(4),
+            gpio_s1: std::env::var("SIM_GPIO_S1").ok().and_then(|s| s.parse().ok()).unwrap_or(5),
+            switch_margin_pct: std::env::var("SIM_SWITCH_MARGIN_PCT")
+                .ok().and_then(|s| s.parse().ok())
+                .unwrap_or(sim_orchestrator::selector::DEFAULT_MARGIN_PCT),
+            switch_confirm_cycles: std::env::var("SIM_SWITCH_CONFIRM_CYCLES")
+                .ok().and_then(|s| s.parse().ok())
+                .unwrap_or(sim_orchestrator::selector::DEFAULT_CONFIRM_CYCLES),
+            switch_min_dwell_secs: std::env::var("SIM_SWITCH_MIN_DWELL_SECS")
+                .ok().and_then(|s| s.parse().ok())
+                .unwrap_or(sim_orchestrator::selector::DEFAULT_MIN_DWELL_SECS),
         }
     }
 }
@@ -301,10 +321,11 @@ fn simulate_probe_cycle(_config: &Config) -> [SimReading; 4] {
         slot,
         carrier: HString::try_from(carrier).unwrap_or_default(),
         mcc_mnc: match carrier {
-            "MTN"     => 62150,
+            // Nigerian carrier MCC+MNC: MCC 621, MNC 20/30/40/50/60
+            "MTN"     => 62130,
             "Airtel"  => 62120,
             "Glo"     => 62150,
-            "9mobile" => 62160,
+            "9mobile" => 62140,
             _         => 0,
         },
         rssi: rssi.saturating_add(jitter % 5).min(31),
@@ -323,12 +344,38 @@ fn simulate_probe_cycle(_config: &Config) -> [SimReading; 4] {
     ]
 }
 
+/// Placeholder reading for a slot that was not probed this cycle.
+/// reg_status=0 hard-gates the score to 0; rssi=99 = unknown per AT+CSQ.
+fn absent_reading(slot: SimSlot) -> SimReading {
+    SimReading {
+        slot,
+        carrier: heapless::String::new(),
+        mcc_mnc: 0,
+        rssi: 99,
+        reg_status: 0,
+        latency_ms: 0xFFFF,
+        packet_loss_x10: 1000,
+        score: 0,
+        selected: false,
+    }
+}
+
+fn index_to_slot(i: usize) -> SimSlot {
+    match i {
+        0 => SimSlot::Phys1,
+        1 => SimSlot::Phys2,
+        2 => SimSlot::ESim1,
+        _ => SimSlot::ESim2,
+    }
+}
+
 /// Build a ProbePayload from a set of readings, including WiFi selection.
 fn build_payload(
     config: &Config,
     mut readings: [SimReading; 4],
     mut wifi: WifiReading,
     gps: GpsCoord,
+    probe_source: &str,
 ) -> (ProbePayload, ConnInterface) {
     use heapless::String as HString;
 
@@ -353,6 +400,7 @@ fn build_payload(
         readings,
         selected_slot,
         fw_version: HString::try_from(config.fw_version.as_str()).unwrap_or_default(),
+        probe_source: HString::try_from(probe_source).unwrap_or_default(),
     };
     (payload, conn_result.interface)
 }
@@ -444,6 +492,11 @@ struct SharedState {
     current_tx_ref: Mutex<Option<String>>,
     /// Most recent failover event (set by watchdog, read by status API).
     last_failover: Mutex<Option<FailoverEvent>>,
+    /// Provenance of current readings: "live" or "simulated".
+    probe_source: Mutex<String>,
+    /// Steady-state interface selector with hysteresis (shared so the watchdog
+    /// can resync it after an emergency switch).
+    selector: Mutex<sim_orchestrator::selector::HysteresisSelector>,
 }
 
 impl SharedState {
@@ -456,6 +509,10 @@ impl SharedState {
             active_is_wifi: AtomicBool::new(false),
             current_tx_ref: Mutex::new(None),
             last_failover: Mutex::new(None),
+            probe_source: Mutex::new("simulated".to_string()),
+            selector: Mutex::new(sim_orchestrator::selector::HysteresisSelector::new(
+                ConnInterface::Sim(SimSlot::Phys1),
+            )),
         }
     }
 }
@@ -497,11 +554,64 @@ async fn main() {
     let config = Arc::new(config);
     let state = Arc::new(SharedState::new());
 
+    // Apply hysteresis tuning from config
+    if let Ok(mut sel) = state.selector.lock() {
+        *sel = sim_orchestrator::selector::HysteresisSelector::new(ConnInterface::Sim(SimSlot::Phys1))
+            .with_tuning(
+                config.switch_margin_pct,
+                config.switch_confirm_cycles,
+                config.switch_min_dwell_secs,
+            );
+    }
+    log::info!(
+        "Switch hysteresis: margin={}% confirm={} cycles dwell={}s",
+        config.switch_margin_pct, config.switch_confirm_cycles, config.switch_min_dwell_secs
+    );
+
+    // ── Production hardware (modem UART + SIM mux GPIO) ──────────────────────
+    // When SIM_UART_PORT is set, probe and switch real SIMs. If the hardware
+    // cannot be opened we degrade to simulation — honestly labelled via
+    // probe_source, never silently.
+    type LiveMux = SimMux<SysfsGpioHal, SerialUartHal, StdTimerHal>;
+    let live_mux: Option<LiveMux> = if !config.uart_port.is_empty() {
+        let uart = SerialUartHal::open(&config.uart_port).ok();
+        let gpio = SysfsGpioHal::new(&[config.gpio_s0, config.gpio_s1]).ok();
+        match (uart, gpio) {
+            (Some(uart), Some(gpio)) => {
+                let mut mux = SimMux::new(gpio, uart, StdTimerHal::new(), config.gpio_s0, config.gpio_s1);
+                if let Err(e) = mux.enable() {
+                    log::error!("SIM mux enable failed: {} — falling back to simulation", e);
+                    None
+                } else {
+                    if let Err(e) = mux.switch_to(SimSlot::Phys1) {
+                        log::warn!("Initial mux switch to SIM1 failed: {}", e);
+                    }
+                    log::info!("Live SIM hardware ready (UART={}, S0=gpio{} S1=gpio{})",
+                        config.uart_port, config.gpio_s0, config.gpio_s1);
+                    Some(mux)
+                }
+            }
+            _ => {
+                log::error!("SIM_UART_PORT set but hardware open failed (uart or gpio) — falling back to SIMULATION mode");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let live_mode = live_mux.is_some();
+    let shared_mux: Arc<Mutex<Option<LiveMux>>> = Arc::new(Mutex::new(live_mux));
+    if let Ok(mut src) = state.probe_source.lock() {
+        *src = if live_mode { "live".to_string() } else { "simulated".to_string() };
+    }
+
     // ── Probe loop ────────────────────────────────────────────────────────────
     let probe_config = Arc::clone(&config);
     let probe_client = client.clone();
     let probe_state = Arc::clone(&state);
+    let probe_mux = Arc::clone(&shared_mux);
     let probe_handle = tokio::spawn(async move {
+        let mut bg_probe_cursor: usize = 0;
         let mut ticker = interval(Duration::from_secs(probe_config.probe_interval_secs));
         loop {
             ticker.tick().await;
@@ -513,9 +623,80 @@ async fn main() {
                 log::debug!("GPS fix: {:.6}, {:.6}", gps.lat_e6 as f64 / 1e6, gps.lon_e6 as f64 / 1e6);
             }
 
-            // In simulation mode, use synthetic readings.
-            // In production, this would call AtDriver::probe_active_sim() for each slot.
-            let readings = simulate_probe_cycle(&probe_config);
+            // ── Acquire readings ────────────────────────────────────────────
+            // Live mode: probe the active SIM every cycle; probe ONE background
+            // SIM per cycle (round-robin) by briefly switching the mux to it —
+            // only when no transaction is in flight, and always switching back.
+            // Simulation mode: synthetic readings, labelled probe_source=simulated.
+            let tx_active_now = probe_state.transaction_active.load(Ordering::Relaxed);
+            let has_hardware = probe_mux.lock().map(|m| m.is_some()).unwrap_or(false);
+            let (readings, cycle_source): ([SimReading; 4], &'static str) = if has_hardware {
+                let active_idx = probe_state.active_slot.lock().map(|s| *s as usize).unwrap_or(0).min(3);
+                let ping_host = probe_config.ping_host.clone();
+                // Round-robin one background slot per cycle (advances in the
+                // async task; the blocking closure only receives the index).
+                let bg_idx = (active_idx + 1 + bg_probe_cursor) % 4;
+                bg_probe_cursor = (bg_probe_cursor + 1) % 3;
+                let mux_arc = Arc::clone(&probe_mux);
+                let probed = tokio::task::spawn_blocking(move || {
+                    let mut guard = mux_arc.lock().ok()?;
+                    let mux = guard.as_mut()?;
+                    let active_slot = index_to_slot(active_idx);
+                    // Ensure the mux sits on the active slot before probing
+                    if mux.current_slot() != Some(active_slot) {
+                        if let Err(e) = mux.switch_to(active_slot) {
+                            log::warn!("Live probe: mux switch to active slot failed: {}", e);
+                        }
+                    }
+                    let mut result: [Option<SimReading>; 4] = [None, None, None, None];
+                    result[active_idx] = Some(mux.at_driver().probe_active_sim(active_slot, &ping_host));
+
+                    // Background slot probing — never during a transaction
+                    if !tx_active_now {
+                        let bg_slot = index_to_slot(bg_idx);
+                        if mux.switch_to(bg_slot).is_ok() {
+                            result[bg_idx] = Some(mux.at_driver().probe_active_sim(bg_slot, &ping_host));
+                            if let Err(e) = mux.switch_to(active_slot) {
+                                log::error!("Live probe: failed to switch back to active slot: {}", e);
+                            }
+                        }
+                    }
+                    Some(result)
+                }).await.ok().flatten();
+
+                match probed {
+                    Some(result) => {
+                        let mut arr: [SimReading; 4] = [
+                            absent_reading(SimSlot::Phys1),
+                            absent_reading(SimSlot::Phys2),
+                            absent_reading(SimSlot::ESim1),
+                            absent_reading(SimSlot::ESim2),
+                        ];
+                        for (i, r) in result.into_iter().enumerate() {
+                            if let Some(r) = r { arr[i] = r; }
+                        }
+                        // Carry forward the last known reading for slots not
+                        // probed this cycle so scoring still has data.
+                        if let Ok(lock) = probe_state.latest_readings.lock() {
+                            if let Some(prev) = lock.as_ref() {
+                                for i in 0..4 {
+                                    if arr[i].reg_status == 0 && arr[i].rssi == 99 {
+                                        arr[i] = prev[i].clone();
+                                    }
+                                }
+                            }
+                        }
+                        (arr, "live")
+                    }
+                    None => {
+                        log::error!("Live probe cycle failed — marking readings unknown");
+                        ([absent_reading(SimSlot::Phys1), absent_reading(SimSlot::Phys2),
+                          absent_reading(SimSlot::ESim1), absent_reading(SimSlot::ESim2)], "live")
+                    }
+                }
+            } else {
+                (simulate_probe_cycle(&probe_config), "simulated")
+            };
 
             // Probe WiFi interface (simulation: connected with strong signal)
             let wifi_sim_connected = std::env::var("SIM_WIFI_ENABLED")
@@ -547,7 +728,10 @@ async fn main() {
                 );
             }
 
-            let (payload, selected_iface) = build_payload(&probe_config, readings.clone(), wifi.clone(), gps);
+            if let Ok(mut src) = probe_state.probe_source.lock() {
+                *src = cycle_source.to_string();
+            }
+            let (payload, selected_iface) = build_payload(&probe_config, readings.clone(), wifi.clone(), gps, cycle_source);
             match selected_iface {
                 ConnInterface::Wifi => {
                     log::info!(
@@ -585,8 +769,84 @@ async fn main() {
             if let Ok(mut lock) = probe_state.latest_readings.lock() {
                 *lock = Some(payload.readings.clone());
             }
-            if let Ok(mut slot) = probe_state.active_slot.lock() {
-                *slot = payload.selected_slot;
+
+            // ── Hysteresis-gated steady-state switching ─────────────────────
+            // The raw winner above is only a candidate. A switch is committed
+            // only when the challenger beats the incumbent by the configured
+            // margin for the configured number of consecutive cycles, and the
+            // minimum dwell since the last switch has elapsed. Emergency
+            // in-transaction failovers bypass this via the watchdog.
+            let now_unix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let candidate_score = match selected_iface {
+                ConnInterface::Sim(slot) => payload.readings[slot.index()].score,
+                ConnInterface::Wifi => wifi.score,
+                ConnInterface::None => 0,
+            };
+            let switch_decision = if let Ok(mut sel) = probe_state.selector.lock() {
+                let incumbent_score = match sel.current {
+                    ConnInterface::Sim(slot) => payload.readings[slot.index()].score,
+                    ConnInterface::Wifi => wifi.score,
+                    ConnInterface::None => 0,
+                };
+                if sel.evaluate(selected_iface, candidate_score, incumbent_score, now_unix) {
+                    Some(sel.current)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            if let Some(target) = switch_decision {
+                match target {
+                    ConnInterface::Sim(slot) => {
+                        if tx_active_now {
+                            log::warn!(
+                                "Steady-state switch to {} deferred — transaction in flight",
+                                slot.label()
+                            );
+                            // Roll the selector back so the switch is re-decided
+                            // next cycle; dwell timer untouched (no switch happened)
+                            if let Ok(mut sel) = probe_state.selector.lock() {
+                                sel.revert(match probe_state.active_slot.lock() {
+                                    Ok(s) => ConnInterface::Sim(index_to_slot((*s as usize).min(3))),
+                                    Err(_) => ConnInterface::Sim(SimSlot::Phys1),
+                                });
+                            }
+                        } else {
+                            let mux_arc = Arc::clone(&probe_mux);
+                            let switched = tokio::task::spawn_blocking(move || {
+                                let mut guard = mux_arc.lock().ok()?;
+                                let mux = guard.as_mut()?;
+                                Some(mux.switch_to(slot).is_ok())
+                            }).await.ok().flatten().unwrap_or(false);
+                            if switched {
+                                log::warn!(
+                                    "Steady-state carrier switch committed → {} (score {} vs margin-gated incumbent)",
+                                    slot.label(), candidate_score
+                                );
+                            } else {
+                                // Simulation mode (no hardware): state-only transition
+                                log::info!(
+                                    "Steady-state switch committed (simulated) → {} score={}",
+                                    slot.label(), candidate_score
+                                );
+                            }
+                            if let Ok(mut s) = probe_state.active_slot.lock() {
+                                *s = slot.index() as u8;
+                            }
+                            probe_state.active_is_wifi.store(false, Ordering::Relaxed);
+                        }
+                    }
+                    ConnInterface::Wifi => {
+                        log::info!("Steady-state switch committed → WIFI (no mux action)");
+                        probe_state.active_is_wifi.store(true, Ordering::Relaxed);
+                    }
+                    ConnInterface::None => {}
+                }
             }
 
             send_probe(&probe_client, &probe_config, &payload).await;
@@ -597,6 +857,7 @@ async fn main() {
     let watchdog_config = Arc::clone(&config);
     let watchdog_client = client.clone();
     let watchdog_state = Arc::clone(&state);
+    let watchdog_mux = Arc::clone(&shared_mux);
     let watchdog_handle = tokio::spawn(async move {
         if !watchdog_config.watchdog_enabled {
             log::info!("Watchdog disabled — skipping");
@@ -702,6 +963,33 @@ async fn main() {
                         *slot = best_slot_idx as u8;
                     }
 
+                    // Physically actuate the emergency switch when hardware exists
+                    {
+                        let mux_arc = Arc::clone(&watchdog_mux);
+                        let target = index_to_slot(best_slot_idx);
+                        tokio::task::spawn_blocking(move || {
+                            if let Ok(mut g) = mux_arc.lock() {
+                                if let Some(mux) = g.as_mut() {
+                                    if let Err(e) = mux.switch_to(target) {
+                                        log::error!("Watchdog: emergency mux switch failed: {}", e);
+                                    } else {
+                                        log::warn!("Watchdog: emergency mux switch actuated → {}", target.label());
+                                    }
+                                }
+                            }
+                        }).await.ok();
+                    }
+
+                    // Resync the hysteresis selector so the steady-state loop
+                    // doesn't immediately fight the emergency decision
+                    if let Ok(mut sel) = watchdog_state.selector.lock() {
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        sel.force_current(ConnInterface::Sim(index_to_slot(best_slot_idx)), now);
+                    }
+
                     let from = active_slot_idx as u8;
                     let to = best_slot_idx as u8;
                     let lat = wd_reading.latency_ms;
@@ -776,11 +1064,13 @@ async fn main() {
         use tokio::io::AsyncWriteExt;
         use tokio::net::TcpListener;
 
-        let listener = TcpListener::bind("0.0.0.0:9200").await.unwrap_or_else(|e| {
+        // Localhost only — the POS app on the same terminal consumes this API.
+        // Binding 0.0.0.0 would expose SIM status/control to the whole LAN.
+        let listener = TcpListener::bind("127.0.0.1:9200").await.unwrap_or_else(|e| {
             log::warn!("Health server failed to bind: {}", e);
             panic!("Cannot bind health port");
         });
-        log::info!("Health endpoint: http://0.0.0.0:9200/health");
+        log::info!("Health endpoint: http://127.0.0.1:9200/health");
 
         loop {
             if let Ok((mut stream, _)) = listener.accept().await {
@@ -872,11 +1162,15 @@ async fn main() {
                                 .map(|r| format!("\"{}\"", r))
                                 .unwrap_or_else(|| "null".to_string());
 
+                            let probe_source_json = state_ref.probe_source.lock()
+                                .map(|s| format!("\"{}\"", s))
+                                .unwrap_or_else(|_| "\"unknown\"".to_string());
+
                             (
                                 "HTTP/1.1 200 OK",
                                 format!(
-                                    r#"{{"transactionActive":{},"activeSlot":{},"isWifi":{},"txRef":{},"readings":{},"lastFailover":{}}}"#,
-                                    tx_active, active_slot, is_wifi, tx_ref_json,
+                                    r#"{{"transactionActive":{},"activeSlot":{},"isWifi":{},"probeSource":{},"txRef":{},"readings":{},"lastFailover":{}}}"#,
+                                    tx_active, active_slot, is_wifi, probe_source_json, tx_ref_json,
                                     readings_json, last_failover_json,
                                 ),
                             )
@@ -1018,6 +1312,11 @@ mod tests {
             gps_port: String::new(),
             fw_version: "0.1.0".to_string(),
             watchdog_enabled: true,
+            gpio_s0: 4,
+            gpio_s1: 5,
+            switch_margin_pct: 10,
+            switch_confirm_cycles: 3,
+            switch_min_dwell_secs: 300,
         };
         let coord = read_gps_coords(&config);
         // Should return Lagos-area coordinates in simulation mode

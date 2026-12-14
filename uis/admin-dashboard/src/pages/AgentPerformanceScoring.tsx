@@ -15,7 +15,7 @@ import {
 
 // No live scoring API is wired to this page yet — render an honest empty
 // state instead of fabricated agent rows.
-const mockAgents: any[] = [];
+const agents: any[] = [];
 
 const tierColors: Record<string, string> = {
   platinum: "text-purple-400",
@@ -35,7 +35,7 @@ export default function AgentPerformanceScoring() {
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
 
   const selected = useMemo(
-    () => mockAgents.find((a: any) => a.agentId === selectedAgent),
+    () => agents.find((a: any) => a.agentId === selectedAgent),
     [selectedAgent]
   );
 
@@ -62,7 +62,7 @@ export default function AgentPerformanceScoring() {
                     className={`w-6 h-6 mx-auto mb-1 ${tierColors[tier]}`}
                   />
                   <p className="text-xl font-bold">
-                    {mockAgents.filter((a: any) => a.tier === tier).length}
+                    {agents.filter((a: any) => a.tier === tier).length}
                   </p>
                   <p className="text-xs text-muted-foreground capitalize">
                     {tier} Agents
@@ -82,12 +82,12 @@ export default function AgentPerformanceScoring() {
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
-              {mockAgents.length === 0 && (
+              {agents.length === 0 && (
                 <p className="py-8 text-center text-sm text-muted-foreground">
                   No performance data available.
                 </p>
               )}
-              {mockAgents.map((agent, idx) => (
+              {agents.map((agent, idx) => (
                 <div
                   key={agent.agentId}
                   className={`flex items-center gap-4 p-3 rounded-lg cursor-pointer transition-colors ${

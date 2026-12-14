@@ -96,6 +96,9 @@ class SLAMonitor:
         new_violations = []
         for rule in self.rules:
             current_value = self._get_metric(rule.tenant_id, rule.metric)
+            if current_value is None:
+                logger.warning(f"No metric source for {rule.metric} tenant={rule.tenant_id}; skipping SLA evaluation")
+                continue
             violated = False
             if rule.comparison == "lt" and current_value >= rule.threshold:
                 violated = True
@@ -114,17 +117,10 @@ class SLAMonitor:
                 self._trigger_alert(violation, rule)
         return new_violations
 
-    def _get_metric(self, tenant_id: int, metric: str) -> float:
-        """Get current metric value from Redis cache or compute"""
+    def _get_metric(self, tenant_id: int, metric: str):
+        """Get current metric value only from the real metrics cache."""
         key = f"sla:{tenant_id}:{metric}"
-        # Simulated metric values
-        defaults = {
-            "settlement_latency_ms": 2500.0,
-            "reconciliation_accuracy_pct": 99.7,
-            "billing_uptime_pct": 99.95,
-            "invoice_delivery_hours": 4.0,
-        }
-        return self.metrics_cache.get(key, defaults.get(metric, 0.0))
+        return self.metrics_cache.get(key)
 
     def _trigger_alert(self, violation: SLAViolation, rule: SLARule):
         """Trigger alert via configured channels"""

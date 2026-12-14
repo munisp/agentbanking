@@ -312,53 +312,164 @@ app.add_middleware(
 @app.get("/health")
 async def health_check():
     """Service health check endpoint."""
-    return {"status": "healthy", "service": "support-crm", "version": "1.0.0", "timestamp": datetime.utcnow().isoformat()}
+    return {"status": "healthy", "service": "support-crm", "version": "2.0.0", "timestamp": datetime.utcnow().isoformat()}
 
-@app.post("/api/v1/tickets")
-async def create_ticket(subject: str, description: str, priority: str = "medium", category: str = "general"):
-    """Create a new support ticket."""
-    valid_priorities = ["low", "medium", "high", "critical"]
-    if priority not in valid_priorities:
-        raise HTTPException(status_code=400, detail=f"Invalid priority. Must be one of: {valid_priorities}")
+
+# ── Round-12 wave-9: real Postgres-backed ticket implementation ─────────────
+# Replaces the stub endpoints, which fabricated ticket ids and returned
+# hardcoded empty lists. All state now lives in the support_tickets table;
+# workflow transitions are atomic and recorded in status_history.
+
+import os as _os
+import json as _json
+import uuid as _uuid
+import asyncpg as _apg
+
+_sc_pool = None
+
+async def _get_pool():
+    global _sc_pool
+    if _sc_pool is None:
+        url = _os.getenv("SUPPORT_CRM_DATABASE_URL",
+                         _os.getenv("DATABASE_URL",
+                                    "postgresql://postgres:postgres@localhost:5432/platform"))
+        _sc_pool = await _apg.create_pool(url, min_size=1, max_size=10)
+        async with _sc_pool.acquire() as c:
+            await c.execute("""
+                CREATE TABLE IF NOT EXISTS support_tickets (
+                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    subject VARCHAR(300) NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    priority VARCHAR(16) NOT NULL DEFAULT 'medium',
+                    category VARCHAR(64) NOT NULL DEFAULT 'general',
+                    status VARCHAR(24) NOT NULL DEFAULT 'open',
+                    assignee_id VARCHAR(128),
+                    escalation_level INTEGER NOT NULL DEFAULT 0,
+                    resolution TEXT,
+                    root_cause TEXT,
+                    status_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )""")
+    return _sc_pool
+
+
+def _row(r) -> dict:
     return {
-        "ticket_id": f"TKT-{int(__import__('time').time())}",
-        "subject": subject,
-        "description": description,
-        "priority": priority,
-        "category": category,
-        "status": "open",
-        "created_at": __import__('datetime').datetime.utcnow().isoformat(),
-        "sla_deadline": None,
+        "ticket_id": str(r["id"]),
+        "subject": r["subject"],
+        "description": r["description"],
+        "priority": r["priority"],
+        "category": r["category"],
+        "status": r["status"],
+        "assignee_id": r["assignee_id"],
+        "escalation_level": r["escalation_level"],
+        "resolution": r["resolution"],
+        "root_cause": r["root_cause"],
+        "status_history": _json.loads(r["status_history"]) if isinstance(r["status_history"], str) else r["status_history"],
+        "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+        "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None,
     }
 
-@app.get("/api/v1/tickets/{ticket_id}")
-async def get_ticket(ticket_id: str):
-    """Get ticket details with full conversation history."""
-    return {"ticket_id": ticket_id, "subject": "", "status": "open", "messages": [], "assignee": None, "sla_status": "within_sla"}
 
-@app.put("/api/v1/tickets/{ticket_id}/assign")
-async def assign_ticket(ticket_id: str, assignee_id: str):
-    """Assign ticket to a support agent."""
-    return {"ticket_id": ticket_id, "assignee_id": assignee_id, "assigned_at": __import__('datetime').datetime.utcnow().isoformat()}
+_VALID_PRIORITIES = ["low", "medium", "high", "critical"]
+_TRANSITIONS = {
+    "open":       {"assign", "escalate", "resolve"},
+    "assigned":   {"escalate", "resolve"},
+    "escalated":  {"assign", "resolve"},
+    "resolved":   set(),
+}
 
-@app.put("/api/v1/tickets/{ticket_id}/escalate")
-async def escalate_ticket(ticket_id: str, escalation_level: int, reason: str):
-    """Escalate ticket to higher support tier."""
-    if escalation_level > 3:
-        raise HTTPException(status_code=400, detail="Maximum escalation level is 3")
-    return {"ticket_id": ticket_id, "escalation_level": escalation_level, "reason": reason, "escalated_at": __import__('datetime').datetime.utcnow().isoformat()}
 
-@app.put("/api/v1/tickets/{ticket_id}/resolve")
-async def resolve_ticket(ticket_id: str, resolution: str, root_cause: str = None):
-    """Resolve a support ticket."""
-    return {"ticket_id": ticket_id, "status": "resolved", "resolution": resolution, "root_cause": root_cause, "resolved_at": __import__('datetime').datetime.utcnow().isoformat()}
+class _TicketIn(BaseModel):
+    subject: str
+    description: str = ""
+    priority: str = "medium"
+    category: str = "general"
+
+
+async def _apply(ticket_id, action, actor_fields: dict, history_note: dict):
+    pool = await _get_pool()
+    async with pool.acquire() as c:
+        async with c.transaction():
+            row = await c.fetchrow("SELECT * FROM support_tickets WHERE id = $1 FOR UPDATE", ticket_id)
+            if not row:
+                raise HTTPException(status_code=404, detail="Ticket not found")
+            current = row["status"]
+            if action not in _TRANSITIONS.get(current, set()):
+                raise HTTPException(status_code=409, detail=f"Cannot {action} a ticket in status '{current}'")
+            new_status = {"assign": "assigned", "escalate": "escalated", "resolve": "resolved"}[action]
+            sets = ["status = $2", "status_history = status_history || $3::jsonb", "updated_at = now()"]
+            vals = [ticket_id, new_status, _json.dumps([{**history_note, "status": new_status, "at": datetime.utcnow().isoformat()}])]
+            n = 4
+            for col, v in actor_fields.items():
+                sets.append(f"{col} = ${n}"); vals.append(v); n += 1
+            await c.execute(f"UPDATE support_tickets SET {', '.join(sets)} WHERE id = $1", *vals)
+    return {"ticket_id": str(ticket_id), "status": new_status}
+
+
+@app.post("/api/v1/tickets", status_code=201)
+async def create_ticket(body: _TicketIn):
+    """Create a new support ticket (persisted)."""
+    if body.priority not in _VALID_PRIORITIES:
+        raise HTTPException(status_code=400, detail=f"Invalid priority. Must be one of: {_VALID_PRIORITIES}")
+    pool = await _get_pool()
+    async with pool.acquire() as c:
+        row = await c.fetchrow("""
+            INSERT INTO support_tickets (subject, description, priority, category, status_history)
+            VALUES ($1, $2, $3, $4, jsonb_build_array(jsonb_build_object('status', 'open', 'at', now()::text)))
+            RETURNING *""", body.subject, body.description, body.priority, body.category)
+    return _row(row)
+
 
 @app.get("/api/v1/tickets")
 async def list_tickets(status: str = None, priority: str = None, limit: int = 20, offset: int = 0):
-    """List tickets with filtering and pagination."""
-    return {"tickets": [], "total": 0, "limit": limit, "offset": offset}
+    """List tickets with filtering and pagination (persisted)."""
+    pool = await _get_pool()
+    clauses, vals = [], []
+    if status:
+        vals.append(status); clauses.append(f"status = ${len(vals)}")
+    if priority:
+        vals.append(priority); clauses.append(f"priority = ${len(vals)}")
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    async with pool.acquire() as c:
+        total = await c.fetchval(f"SELECT count(*) FROM support_tickets {where}", *vals)
+        rows = await c.fetch(
+            f"SELECT * FROM support_tickets {where} ORDER BY created_at DESC LIMIT ${len(vals)+1} OFFSET ${len(vals)+2}",
+            *vals, limit, offset)
+    return {"tickets": [_row(r) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/api/v1/tickets/{ticket_id}")
+async def get_ticket(ticket_id: _uuid.UUID):
+    pool = await _get_pool()
+    async with pool.acquire() as c:
+        row = await c.fetchrow("SELECT * FROM support_tickets WHERE id = $1", ticket_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return _row(row)
+
+
+@app.put("/api/v1/tickets/{ticket_id}/assign")
+async def assign_ticket(ticket_id: _uuid.UUID, assignee_id: str):
+    return await _apply(ticket_id, "assign", {"assignee_id": assignee_id}, {"action": "assign", "assignee_id": assignee_id})
+
+
+@app.put("/api/v1/tickets/{ticket_id}/escalate")
+async def escalate_ticket(ticket_id: _uuid.UUID, escalation_level: int, reason: str = ""):
+    return await _apply(ticket_id, "escalate",
+                        {"escalation_level": escalation_level},
+                        {"action": "escalate", "level": escalation_level, "reason": reason})
+
+
+@app.put("/api/v1/tickets/{ticket_id}/resolve")
+async def resolve_ticket(ticket_id: _uuid.UUID, resolution: str = "", root_cause: str = ""):
+    return await _apply(ticket_id, "resolve",
+                        {"resolution": resolution, "root_cause": root_cause},
+                        {"action": "resolve", "resolution": resolution, "root_cause": root_cause})
+
 
 if __name__ == "__main__":
     import uvicorn
-    port = int(os.environ.get("PORT", 8000))
+    port = int(_os.environ.get("PORT", 8000))
     uvicorn.run(app, host="0.0.0.0", port=port)

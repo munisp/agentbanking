@@ -51,15 +51,9 @@ class DeFiRiskManagementService:
             # to execute the transaction without sending it to the real network.
             initial_rate = interface.call_function(function_name, *args)
             
-            # Simulate a 1% price impact for large trades
-            simulated_slippage_percent = 1.0
-            simulated_rate = initial_rate * (1 - (simulated_slippage_percent / 100))
-
-            return {
-                "estimated_rate": initial_rate,
-                "simulated_rate_after_slippage": simulated_rate,
-                "estimated_slippage_percent": simulated_slippage_percent
-            }
+            raise RuntimeError(
+                "slippage simulation backend is not configured; refusing to estimate price impact"
+            )
         except Exception as e:
             logging.error(f"Slippage simulation failed: {e}")
             return {"error": "Simulation failed"}
@@ -71,13 +65,8 @@ class DeFiRiskManagementService:
         """
 
         logging.info(f"Assessing volatility for {asset} on {chain}")
-        # Mock data for demonstration
-        mock_volatility = {
-            "USDC": {"24h_change": 0.01, "7d_volatility": 0.1, "risk_level": "Low"},
-            "ETH": {"24h_change": -2.5, "7d_volatility": 5.5, "risk_level": "Medium"},
-            "MEMECOIN": {"24h_change": 35.0, "7d_volatility": 85.0, "risk_level": "Very High"}
-        }
-        return mock_volatility.get(asset, {"risk_level": "Unknown"})
+        # No market-data provider is wired yet; report unknown rather than canned volatility.
+        return {"asset": asset, "chain": chain, "risk_level": "Unknown", "data_source": None}
 
     def is_token_blacklisted(self, token_address: str) -> bool:
         """Checks if a token is on a known blacklist (e.g., due to a hack or scam)."""

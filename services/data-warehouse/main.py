@@ -1,5 +1,6 @@
 
 import logging
+import os
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -88,9 +89,14 @@ class UserInDB(models.BaseModel):
     username: str
     hashed_password: str
 
-fake_users_db = {
-    "testuser": {"username": "testuser", "hashed_password": get_password_hash("password")}
-}
+# No hardcoded users in production. Local dev users are enabled only by an
+# explicit non-production opt-in (DATA_WAREHOUSE_ENABLE_DEV_USERS=true).
+fake_users_db = {}
+if os.getenv("DATA_WAREHOUSE_ENABLE_DEV_USERS", "false").lower() == "true":
+    fake_users_db["testuser"] = {
+        "username": "testuser",
+        "hashed_password": get_password_hash(os.getenv("DATA_WAREHOUSE_DEV_PASSWORD", "change-me")),
+    }
 
 def get_user(username: str):
     if username in fake_users_db:

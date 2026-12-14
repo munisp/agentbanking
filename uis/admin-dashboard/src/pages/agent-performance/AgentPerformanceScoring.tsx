@@ -3,7 +3,7 @@ import { Trophy, TrendingUp, Award, Medal } from "lucide-react";
 
 // No live scoring API is wired to this page yet — render an honest empty
 // state instead of fabricated agent rows.
-const mockAgents: any[] = [];
+const agents: any[] = [];
 
 const TIER_COLORS: Record<string, string> = {
   platinum: "text-purple-600", gold: "text-amber-600", silver: "text-gray-500", bronze: "text-orange-600",
@@ -14,7 +14,7 @@ const TIER_BG: Record<string, string> = {
 
 export default function AgentPerformanceScoring() {
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
-  const selected = useMemo(() => mockAgents.find(a => a.agentId === selectedAgent), [selectedAgent]);
+  const selected = useMemo(() => agents.find(a => a.agentId === selectedAgent), [selectedAgent]);
 
   return (
     <div className="p-6 space-y-6">
@@ -29,7 +29,7 @@ export default function AgentPerformanceScoring() {
         {(["platinum", "gold", "silver", "bronze"] as const).map(tier => (
           <div key={tier} className={`bg-white rounded-xl border p-4 shadow-sm text-center ${TIER_BG[tier]}`}>
             <Medal className={`w-6 h-6 mx-auto mb-1 ${TIER_COLORS[tier]}`} />
-            <p className="text-xl font-bold text-gray-800">{mockAgents.filter(a => a.tier === tier).length}</p>
+            <p className="text-xl font-bold text-gray-800">{agents.filter(a => a.tier === tier).length}</p>
             <p className="text-xs text-gray-500 capitalize">{tier} Agents</p>
           </div>
         ))}
@@ -41,12 +41,12 @@ export default function AgentPerformanceScoring() {
           <h2 className="font-semibold text-gray-800">Agent Leaderboard</h2>
         </div>
         <div className="divide-y divide-gray-50">
-          {mockAgents.length === 0 && (
+          {agents.length === 0 && (
             <p className="py-8 text-center text-sm text-gray-400">
               No performance data available.
             </p>
           )}
-          {mockAgents.map((agent, idx) => (
+          {agents.map((agent, idx) => (
             <div
               key={agent.agentId}
               className={`flex items-center gap-4 p-4 cursor-pointer transition-colors ${selectedAgent === agent.agentId ? "bg-blue-50" : "hover:bg-gray-50/50"}`}

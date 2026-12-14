@@ -7,7 +7,7 @@ import { MapPin } from "lucide-react";
 export default function AgentTerritoryHeatmap() {
   // No live data source is wired to this page — render an honest empty
   // state instead of fabricated rows.
-  const mockData: any[] = [];
+  const rows: any[] = [];
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState<
     "overview" | "details" | "history" | "settings"
@@ -22,7 +22,7 @@ export default function AgentTerritoryHeatmap() {
 
   const columns = ["Territory", "Agents", "Volume", "Coverage", "Performance"];
 
-  const filtered = mockData.filter(
+  const filtered = rows.filter(
     r =>
       r.col1.toLowerCase().includes(search.toLowerCase()) ||
       r.col2.toLowerCase().includes(search.toLowerCase())

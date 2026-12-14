@@ -31,7 +31,7 @@ import { api } from "../../utils/api";
 import { getTenantHeadersFromStorage } from "../../services/tenant";
 
 // Mock Data — kept only as fallback shape reference for charts
-const mockTransactionData = [
+const emptyTransactionData = [
   { month: "Jan", transactions: 0, revenue: 0, users: 0 },
   { month: "Feb", transactions: 0, revenue: 0, users: 0 },
   { month: "Mar", transactions: 0, revenue: 0, users: 0 },
@@ -40,11 +40,13 @@ const mockTransactionData = [
   { month: "Jun", transactions: 0, revenue: 0, users: 0 },
 ];
 
-const mockTransactionTypes = [
-  { name: "Transfers", value: 45, color: "var(--tenant-primary-color,#004F71)" },
-  { name: "Withdrawals", value: 25, color: "#10B981" },
-  { name: "Deposits", value: 20, color: "#F59E0B" },
-  { name: "Bill Payments", value: 10, color: "#EF4444" },
+const TYPE_COLORS = [
+  "var(--tenant-primary-color,#004F71)",
+  "#10B981",
+  "#F59E0B",
+  "#EF4444",
+  "#8B5CF6",
+  "#0EA5E9",
 ];
 
 interface Transaction {
@@ -152,9 +154,9 @@ const Dashboard: React.FC = () => {
 
   // Transaction data
   const [transactionData, setTransactionData] =
-    useState<any[]>(mockTransactionData);
+    useState<any[]>(emptyTransactionData);
   const [transactionTypes, setTransactionTypes] =
-    useState<any[]>(mockTransactionTypes);
+    useState<any[]>([]);
   const [recentTransactions, setRecentTransactions] =
     useState<Transaction[]>([]);
 
@@ -214,8 +216,20 @@ const Dashboard: React.FC = () => {
         const monthlyData = processMonthlyTransactions(transactions);
         setTransactionData(monthlyData);
 
-        // Use mock transaction type data for dashboard chart
-        setTransactionTypes(mockTransactionTypes);
+        // Compute transaction-type distribution from real transactions only.
+        const typeCounts = new Map<string, number>();
+        for (const txn of transactions) {
+          const label = getTransactionTypeLabel(txn);
+          typeCounts.set(label, (typeCounts.get(label) || 0) + 1);
+        }
+        const total = transactions.length || 1;
+        setTransactionTypes(
+          [...typeCounts.entries()].slice(0, TYPE_COLORS.length).map(([name, count], i) => ({
+            name,
+            value: Math.round((count / total) * 100),
+            color: TYPE_COLORS[i % TYPE_COLORS.length],
+          })),
+        );
       }
     } catch (err: unknown) {
       setFetchError(err instanceof Error ? err.message : "Failed to load data");

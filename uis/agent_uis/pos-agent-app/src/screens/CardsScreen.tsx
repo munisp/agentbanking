@@ -1,103 +1,34 @@
-import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-} from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { APIClient } from '../lib/APIClient';
-const apiClient = new APIClient();
+import React, { useEffect, useState } from 'react';
+import { View, Text, ScrollView, ActivityIndicator } from 'react-native';
+import { apiClient } from '../api/APIClient';
 
-
-interface CardsScreenProps {
-  // Add props here
-}
-
-const CardsScreen: React.FC<CardsScreenProps> = () => {
-  const navigation = useNavigation();
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<any>(null);
-
+export default function CardsScreen() {
+  const [cards, setCards] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   useEffect(() => {
-    loadData();
+    (async () => {
+      try {
+        const res: any = await apiClient.get('/cards');
+        const payload = res?.data ?? res;
+        setCards(payload?.items || payload?.cards || payload?.data || []);
+      } catch (e: any) {
+        setError(e?.message || 'Unable to load cards');
+        setCards([]);
+      } finally { setLoading(false); }
+    })();
   }, []);
-
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const response = await apiClient.get('/cards');
-      setData(response);
-    } catch (error) {
-      console.error('Error loading cards data:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#007AFF" />
-        <Text style={styles.loadingText}>Loading Cards...</Text>
-      </View>
-    );
-  }
-
+  if (loading) return <ActivityIndicator style={{ marginTop: 40 }} />;
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Cards</Text>
-      </View>
-      
-      <View style={styles.content}>
-        {/* Implement Cards UI here */}
-        <Text style={styles.placeholder}>
-          Cards Screen - Implementation in progress
-        </Text>
-      </View>
+    <ScrollView contentContainerStyle={{ padding: 16 }}>
+      {error ? <Text style={{ color: '#B00020', marginBottom: 12 }}>{error}</Text> : null}
+      {cards.length === 0 && !error ? <Text>No cards found.</Text> : null}
+      {cards.map((c: any, i: number) => (
+        <View key={c.id || i} style={{ padding: 16, marginBottom: 12, borderRadius: 12, backgroundColor: '#fff' }}>
+          <Text style={{ fontWeight: '700' }}>{c.brand || 'Card'} •••• {c.last4 || c.masked_pan?.slice(-4) || '----'}</Text>
+          <Text>Status: {c.status || 'unknown'}</Text>
+        </View>
+      ))}
     </ScrollView>
   );
-};
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F5F5',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F5F5F5',
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: '#666',
-  },
-  header: {
-    padding: 20,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  content: {
-    padding: 20,
-  },
-  placeholder: {
-    fontSize: 16,
-    color: '#999',
-    textAlign: 'center',
-    marginTop: 40,
-  },
-});
-
-export default CardsScreen;
+}

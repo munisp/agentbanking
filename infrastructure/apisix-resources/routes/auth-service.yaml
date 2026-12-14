@@ -23,8 +23,10 @@ spec:
           enable: true
           config:
             regex_uri:
-              - "^/auth(?:/system)?/(.*)"
-              - "/$1"
+              - "^/auth/system/(.*)"
+              - "/system/$1"
+              - "^/auth/(.*)"
+              - "/auth/$1"
         - name: cors
           enable: true
           config:

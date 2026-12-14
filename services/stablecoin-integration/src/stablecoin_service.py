@@ -249,12 +249,7 @@ class StablecoinService:
         
         transaction = self.transactions[transaction_id]
         
-        # In production, query blockchain for confirmations
-        # For now, simulate progression
-        if transaction["status"] == "submitted":
-            transaction["confirmations"] = 12  # Simulated
-            transaction["status"] = "confirmed"
-            transaction["confirmed_at"] = datetime.utcnow().isoformat()
+        # No chain confirmation worker is wired; return the last persisted state.
         
         return {
             "success": True,
@@ -347,17 +342,7 @@ class StablecoinService:
         Returns:
             Balance information
         """
-        # In production, query blockchain
-        # For now, return simulated balance
-        
-        return {
-            "wallet_address": wallet_address,
-            "stablecoin": stablecoin.value,
-            "network": network.value,
-            "balance": "1000.00",  # Simulated
-            "usd_value": "1000.00",
-            "last_updated": datetime.utcnow().isoformat()
-        }
+        raise RuntimeError("on-chain balance provider is not configured")
     
     def _validate_wallet_address(self, address: str, network: Network) -> bool:
         """Validate wallet address format"""
@@ -382,8 +367,7 @@ class StablecoinService:
         # 3. Broadcast to network
         # 4. Return transaction hash
         
-        # Simulated transaction hash
-        return f"0x{uuid.uuid4().hex}{uuid.uuid4().hex[:24]}"
+        raise RuntimeError("blockchain submission backend is not configured")
     
     def _get_explorer_url(self, tx_hash: str, network: Network) -> str:
         """Get blockchain explorer URL"""
@@ -400,16 +384,12 @@ class StablecoinService:
     
     def _get_exchange_rate(self, currency: str) -> Decimal:
         """Get exchange rate (simulated)"""
-        # In production, integrate with price oracle (Chainlink, etc.)
-        rates = {
-            "USD": Decimal("1.0"),
-            "NGN": Decimal("1580.50"),
-            "KES": Decimal("153.25"),
-            "GHS": Decimal("15.75"),
-            "ZAR": Decimal("18.50"),
-        }
-        
-        return rates.get(currency, Decimal("1.0"))
+        # Require an explicit oracle rate; never invent FX rates.
+        import os
+        raw = os.getenv(f"STABLECOIN_RATE_{currency.upper()}")
+        if not raw:
+            raise RuntimeError(f"no oracle rate configured for {currency}")
+        return Decimal(raw)
     
     def _get_local_partners(self, country: str, currency: str) -> List[Dict]:
         """Get local exchange partners"""

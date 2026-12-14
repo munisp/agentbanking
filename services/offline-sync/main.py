@@ -3,6 +3,7 @@ from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from typing import List, Dict
 import logging
+import os
 from datetime import datetime, timedelta
 import jwt
 from passlib.context import CryptContext
@@ -65,11 +66,15 @@ class User:
         self.hashed_password = hashed_password
         self.roles = roles
 
-# In a real application, this would come from a database or user service
-fake_users_db = {
-    "agent_user": User("agent_user", pwd_context.hash("agent_password"), ["agent"]),
-    "admin_user": User("admin_user", pwd_context.hash("admin"), ["admin"]),
-}
+# No hardcoded users in production. Local dev users are enabled only by an
+# explicit non-production opt-in (OFFLINE_SYNC_ENABLE_DEV_USERS=true).
+fake_users_db = {}
+if os.getenv("OFFLINE_SYNC_ENABLE_DEV_USERS", "false").lower() == "true":
+    fake_users_db["agent_user"] = User(
+        "agent_user",
+        pwd_context.hash(os.getenv("OFFLINE_SYNC_DEV_PASSWORD", "change-me")),
+        ["agent"],
+    )
 
 def authenticate_user(username: str, password: str):
     user = fake_users_db.get(username)

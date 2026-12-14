@@ -17,8 +17,8 @@ logger = logging.getLogger("cdp_service")
 
 # Production CDP service - real Coinbase CDP API integration
 from cdp_service_production import CoinbaseCDPService, WalletRequest, WalletResponse, AuthenticationError, WalletCreationError
-MOCK_API_KEY = os.environ.get("COINBASE_CDP_API_KEY", "mock_api_key_123")
-MOCK_API_SECRET = os.environ.get("COINBASE_CDP_API_SECRET", "mock_api_secret_456")
+MOCK_API_KEY = os.environ.get("COINBASE_CDP_API_KEY", "")
+MOCK_API_SECRET = os.environ.get("COINBASE_CDP_API_SECRET", "")
 
 # --- Custom Exceptions ---
 
@@ -86,7 +86,7 @@ class CoinbaseCDPService:
         self.api_key = api_key
         self.api_secret = api_secret
         self._mock_db: Dict[str, WalletResponse] = {}
-        logger.info("CoinbaseCDPService initialized with mock credentials.")
+        logger.info("CoinbaseCDPService initialized.")
 
     def _authenticate(self) -> str:
         """

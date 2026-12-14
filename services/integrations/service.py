@@ -30,11 +30,11 @@ class IntegrationAlreadyExistsError(IntegrationServiceError):
 
 def _encrypt_api_key(api_key: str) -> str:
     """
-    Simulated encryption of an API key using SHA-256 for demonstration.
-    In a production environment, this would be a proper, reversible encryption
-    mechanism (e.g., AES-256 with a secure key management system).
+    API-key storage requires a real reversible encryption/KMS backend. Until one
+    is configured, refuse to persist credentials rather than storing a useless
+    SHA-256 digest labeled as encryption.
     """
-    return hashlib.sha256(api_key.encode('utf-8')).hexdigest()
+    raise RuntimeError("integration credential encryption backend is not configured")
 
 # --- Service Layer ---
 

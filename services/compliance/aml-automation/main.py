@@ -208,14 +208,7 @@ class ComplianceAutomation:
         # In production: Use news API, web scraping, or third-party service
         # Check for: fraud, corruption, money laundering, terrorism
         
-        # Simulated: Random check
-        import random
-        has_adverse_media = random.random() < 0.05  # 5% chance
-        
-        if has_adverse_media:
-            logger.warning(f"Adverse media found for {check.entity_id}")
-        
-        return has_adverse_media
+        raise RuntimeError("adverse media provider is not configured")
     
     async def calculate_aml_risk(self, check: ComplianceCheck, sanctions: SanctionsResult, pep: bool, adverse_media: bool) -> AMLResult:
         """Calculate overall AML/CFT risk score"""

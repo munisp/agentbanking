@@ -28,71 +28,15 @@ import {
     YAxis,
 } from "recharts";
 
-const mockRevenueData = [
-  { month: "Jan", revenue: 245000, transactions: 1200, fees: 12000 },
-  { month: "Feb", revenue: 198000, transactions: 980, fees: 9800 },
-  { month: "Mar", revenue: 380000, transactions: 1850, fees: 18500 },
-  { month: "Apr", revenue: 308000, transactions: 1520, fees: 15200 },
-  { month: "May", revenue: 450000, transactions: 2200, fees: 22000 },
-  { month: "Jun", revenue: 420000, transactions: 2050, fees: 20500 },
-];
+const revenueData: any[] = []; // analytics backend not wired yet
 
-const mockUserGrowth = [
-  { month: "Jan", newUsers: 120, activeUsers: 2400, churnedUsers: 14 },
-  { month: "Feb", newUsers: 95, activeUsers: 2481, churnedUsers: 8 },
-  { month: "Mar", newUsers: 180, activeUsers: 2653, churnedUsers: 12 },
-  { month: "Apr", newUsers: 145, activeUsers: 2786, churnedUsers: 9 },
-  { month: "May", newUsers: 210, activeUsers: 2987, churnedUsers: 11 },
-  { month: "Jun", newUsers: 189, activeUsers: 3165, churnedUsers: 7 },
-];
+const userGrowth: any[] = []; // analytics backend not wired yet
 
-const mockRegionalData = [
-  { region: "Lagos", value: 35, amount: 1750000, color: "var(--tenant-primary-color,#004F71)" },
-  { region: "Abuja", value: 25, amount: 1250000, color: "#10B981" },
-  { region: "Port Harcourt", value: 20, amount: 1000000, color: "#F59E0B" },
-  { region: "Kano", value: 12, amount: 600000, color: "#EF4444" },
-  { region: "Others", value: 8, amount: 400000, color: "#8B5CF6" },
-];
+const regionalData: any[] = []; // analytics backend not wired yet
 
-const mockTransactionTypes = [
-  { type: "Transfers", count: 4500, percentage: 45, revenue: 2250000 },
-  { type: "Withdrawals", count: 2500, percentage: 25, revenue: 1250000 },
-  { type: "Deposits", count: 2000, percentage: 20, revenue: 1000000 },
-  { type: "Bill Payments", count: 1000, percentage: 10, revenue: 500000 },
-];
+const transactionTypes: any[] = []; // analytics backend not wired yet
 
-const mockTopCustomers = [
-  {
-    name: "John Doe",
-    transactions: 234,
-    revenue: 456000,
-    lastTransaction: "2 hours ago",
-  },
-  {
-    name: "Jane Smith",
-    transactions: 189,
-    revenue: 378000,
-    lastTransaction: "5 hours ago",
-  },
-  {
-    name: "Bob Johnson",
-    transactions: 156,
-    revenue: 312000,
-    lastTransaction: "1 day ago",
-  },
-  {
-    name: "Alice Brown",
-    transactions: 145,
-    revenue: 290000,
-    lastTransaction: "2 days ago",
-  },
-  {
-    name: "Charlie Wilson",
-    transactions: 132,
-    revenue: 264000,
-    lastTransaction: "3 days ago",
-  },
-];
+const topCustomers: any[] = []; // analytics backend not wired yet
 
 const ReportsAnalytics: React.FC = () => {
   const [reportType, setReportType] = useState("revenue");
@@ -106,16 +50,16 @@ const ReportsAnalytics: React.FC = () => {
     }).format(value);
   };
 
-  const totalRevenue = mockRevenueData.reduce(
+  const totalRevenue = revenueData.reduce(
     (sum, item) => sum + item.revenue,
     0,
   );
-  const totalTransactions = mockRevenueData.reduce(
+  const totalTransactions = revenueData.reduce(
     (sum, item) => sum + item.transactions,
     0,
   );
-  const totalFees = mockRevenueData.reduce((sum, item) => sum + item.fees, 0);
-  const totalUsers = mockUserGrowth[mockUserGrowth.length - 1].activeUsers;
+  const totalFees = revenueData.reduce((sum, item) => sum + item.fees, 0);
+  const totalUsers = userGrowth.length ? userGrowth[userGrowth.length - 1].activeUsers : 0;
 
   return (
     <div className="space-y-6 p-6">
@@ -157,7 +101,7 @@ const ReportsAnalytics: React.FC = () => {
                 {formatCurrency(totalRevenue)}
               </p>
               <p className="text-white opacity-90 text-xs mt-2">
-                ↑ 15.3% from last period
+                — no comparison baseline connected
               </p>
             </div>
             <Banknote className="w-12 h-12 text-white opacity-80" />
@@ -171,7 +115,7 @@ const ReportsAnalytics: React.FC = () => {
                 {totalTransactions.toLocaleString()}
               </p>
               <p className="text-green-100 text-xs mt-2">
-                ↑ 8.7% from last period
+                — no comparison baseline connected
               </p>
             </div>
             <Activity className="w-12 h-12 text-green-200" />
@@ -185,7 +129,7 @@ const ReportsAnalytics: React.FC = () => {
                 {totalUsers.toLocaleString()}
               </p>
               <p className="text-purple-100 text-xs mt-2">
-                ↑ 12.4% from last period
+                — no comparison baseline connected
               </p>
             </div>
             <Users className="w-12 h-12 text-purple-200" />
@@ -199,7 +143,7 @@ const ReportsAnalytics: React.FC = () => {
                 {formatCurrency(totalFees)}
               </p>
               <p className="text-orange-100 text-xs mt-2">
-                ↑ 10.2% from last period
+                — no comparison baseline connected
               </p>
             </div>
             <TrendingUp className="w-12 h-12 text-orange-200" />
@@ -215,7 +159,7 @@ const ReportsAnalytics: React.FC = () => {
             Revenue Trend
           </h3>
           <ResponsiveContainer width="100%" height={300}>
-            <AreaChart data={mockRevenueData}>
+            <AreaChart data={revenueData}>
               <defs>
                 <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="var(--tenant-primary-color,#004F71)" stopOpacity={0.8} />
@@ -243,7 +187,7 @@ const ReportsAnalytics: React.FC = () => {
             User Growth
           </h3>
           <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={mockUserGrowth}>
+            <LineChart data={userGrowth}>
               <CartesianGrid strokeDasharray="3 3" />
               <XAxis dataKey="month" />
               <YAxis />
@@ -282,7 +226,7 @@ const ReportsAnalytics: React.FC = () => {
           <ResponsiveContainer width="100%" height={300}>
             <PieChart>
               <Pie
-                data={mockRegionalData}
+                data={regionalData}
                 cx="50%"
                 cy="50%"
                 labelLine={false}
@@ -291,7 +235,7 @@ const ReportsAnalytics: React.FC = () => {
                 fill="#8884d8"
                 dataKey="value"
               >
-                {mockRegionalData.map((entry, index) => (
+                {regionalData.map((entry, index) => (
                   <Cell key={`cell-${index}`} fill={entry.color} />
                 ))}
               </Pie>
@@ -311,7 +255,7 @@ const ReportsAnalytics: React.FC = () => {
             Transaction Types
           </h3>
           <div className="space-y-4">
-            {mockTransactionTypes.map((item, index) => (
+            {transactionTypes.map((item, index) => (
               <div key={index} className="space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-medium text-gray-700">
@@ -368,7 +312,7 @@ const ReportsAnalytics: React.FC = () => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {mockTopCustomers.map((customer, index) => (
+              {topCustomers.map((customer, index) => (
                 <tr key={index} className="hover:bg-gray-50">
                   <td className="px-6 py-4">
                     <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-bold">

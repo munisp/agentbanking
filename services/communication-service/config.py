@@ -23,8 +23,8 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     
     # Communication settings (placeholders for external services)
-    EMAIL_API_KEY: str = "dummy_email_key"
-    SMS_API_KEY: str = "dummy_sms_key"
+    EMAIL_API_KEY: str = ""
+    SMS_API_KEY: str = ""
 
 @lru_cache()
 def get_settings() -> Settings:

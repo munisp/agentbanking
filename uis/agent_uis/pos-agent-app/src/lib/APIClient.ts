@@ -17,6 +17,10 @@ export class APIClient {
     return this.request('POST', endpoint, data);
   }
 
+  async postIdempotent(endpoint: string, data: any, idempotencyKey: string): Promise<any> {
+    return this.request('POST', endpoint, data, { 'Idempotency-Key': idempotencyKey });
+  }
+
   async put(endpoint: string, data: any): Promise<any> {
     return this.request('PUT', endpoint, data);
   }
@@ -39,7 +43,7 @@ export class APIClient {
     }
   }
 
-  private async request(method: string, endpoint: string, data?: any): Promise<any> {
+  private async request(method: string, endpoint: string, data?: any, extraHeaders: Record<string, string> = {}): Promise<any> {
     const token = await AsyncStorage.getItem('auth_token');
     const deviceId = await this.getDeviceId();
 
@@ -47,6 +51,7 @@ export class APIClient {
       'Content-Type': 'application/json',
       'X-Device-ID': deviceId,
       'X-Request-ID': this.generateRequestId(),
+      ...extraHeaders,
     };
 
     if (token) {
@@ -118,9 +123,9 @@ export class POS54LinkAPIClient extends APIClient {
   async logout() { return this.post('/auth/logout', {}); }
 
   // Transactions
-  async cashIn(data: { amount: number; customerPhone: string; reference: string }) { return this.post('/transactions/cash-in', data); }
-  async cashOut(data: { amount: number; customerPhone: string; reference: string }) { return this.post('/transactions/cash-out', data); }
-  async transfer(data: { amount: number; toAccount: string; bankCode: string; narration: string }) { return this.post('/transactions/transfer', data); }
+  async cashIn(data: { amount: number; customerPhone: string; reference: string }) { return this.postIdempotent('/transactions/cash-in', data, data.reference); }
+  async cashOut(data: { amount: number; customerPhone: string; reference: string }) { return this.postIdempotent('/transactions/cash-out', data, data.reference); }
+  async transfer(data: { amount: number; toAccount: string; bankCode: string; narration: string; reference: string }) { return this.postIdempotent('/transactions/transfer', data, data.reference); }
   async initiateTransfer(data: { beneficiaryId: string; accountNumber: string; bankCode: string; amount: number; narration: string }) { return this.post('/transactions/initiate-transfer', data); }
   async getTransactionHistory(page = 1, limit = 20) { return this.get(`/transactions?page=${page}&limit=${limit}`); }
   async getTransactionDetail(id: string) { return this.get(`/transactions/${id}`); }

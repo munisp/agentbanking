@@ -14,11 +14,11 @@
 ///   7. Parses GPS coordinates from NMEA $GPRMC or AT+CGPSINFO responses.
 
 use sim_orchestrator::conn::{select_best_conn, ConnInterface};
-use sim_orchestrator::hal_std::{SerialUartHal, StdTimerHal, SysfsGpioHal};
+use sim_orchestrator::hal_std::{NullGpioHal, SerialUartHal, StdTimerHal, SysfsGpioHal};
 use sim_orchestrator::mux::SimMux;
 use sim_orchestrator::probe::{ProbePayload, SimReading, SimSlot};
 use sim_orchestrator::scorer;
-use sim_orchestrator::wifi::{simulate_wifi_probe, WifiReading};
+use sim_orchestrator::wifi::{probe_wifi_real, simulate_wifi_probe, WifiReading};
 use sim_orchestrator::watchdog::{
     FailoverReason, Watchdog, WatchdogReading,
     LATENCY_THRESHOLD_MS, LOSS_THRESHOLD_X10, WATCHDOG_INTERVAL_MS,
@@ -572,13 +572,22 @@ async fn main() {
     // When SIM_UART_PORT is set, probe and switch real SIMs. If the hardware
     // cannot be opened we degrade to simulation — honestly labelled via
     // probe_source, never silently.
-    type LiveMux = SimMux<SysfsGpioHal, SerialUartHal, StdTimerHal>;
+    type LiveMux = SimMux<Box<dyn sim_orchestrator::hal::GpioHal + Send>, SerialUartHal, StdTimerHal>;
     let live_mux: Option<LiveMux> = if !config.uart_port.is_empty() {
-        let uart = SerialUartHal::open(&config.uart_port).ok();
-        let gpio = SysfsGpioHal::new(&[config.gpio_s0, config.gpio_s1]).ok();
-        match (uart, gpio) {
-            (Some(uart), Some(gpio)) => {
+        match SerialUartHal::open(&config.uart_port) {
+            Ok(uart) => {
+                // GPIO: sysfs if available, otherwise a logged no-op (boards
+                // with firmware-controlled mux, emulators, containers).
+                // UART probing is live either way.
+                let gpio: Box<dyn sim_orchestrator::hal::GpioHal + Send> =
+                    match SysfsGpioHal::new(&[config.gpio_s0, config.gpio_s1]) {
+                        Ok(g) => Box::new(g),
+                        Err(_) => Box::new(NullGpioHal::new()),
+                    };
                 let mut mux = SimMux::new(gpio, uart, StdTimerHal::new(), config.gpio_s0, config.gpio_s1);
+                if let Ok(tmpl) = std::env::var("SIM_ESIM_CMD_TEMPLATE") {
+                    mux.set_esim_cmd_template(&tmpl);
+                }
                 if let Err(e) = mux.enable() {
                     log::error!("SIM mux enable failed: {} — falling back to simulation", e);
                     None
@@ -591,8 +600,8 @@ async fn main() {
                     Some(mux)
                 }
             }
-            _ => {
-                log::error!("SIM_UART_PORT set but hardware open failed (uart or gpio) — falling back to SIMULATION mode");
+            Err(e) => {
+                log::error!("SIM_UART_PORT set but UART open failed ({}) — falling back to SIMULATION mode", e);
                 None
             }
         }
@@ -698,11 +707,22 @@ async fn main() {
                 (simulate_probe_cycle(&probe_config), "simulated")
             };
 
-            // Probe WiFi interface (simulation: connected with strong signal)
-            let wifi_sim_connected = std::env::var("SIM_WIFI_ENABLED")
+            // Probe WiFi interface: real kernel measurements when WiFi is
+            // enabled; synthetic only under the explicit SIM_WIFI_SIMULATE=1
+            // dev override; otherwise a truthful disconnected reading.
+            let wifi_simulate = std::env::var("SIM_WIFI_SIMULATE")
                 .map(|v| v == "1" || v.to_lowercase() == "true")
                 .unwrap_or(false);
-            let wifi = simulate_wifi_probe(wifi_sim_connected);
+            let wifi_enabled = std::env::var("SIM_WIFI_ENABLED")
+                .map(|v| v == "1" || v.to_lowercase() == "true")
+                .unwrap_or(false);
+            let wifi = if wifi_simulate {
+                simulate_wifi_probe(true)
+            } else if wifi_enabled {
+                probe_wifi_real()
+            } else {
+                WifiReading::disconnected()
+            };
 
             // Log per-SIM scores before selection
             let mut readings_copy = readings.clone();

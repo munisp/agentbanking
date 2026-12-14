@@ -1,39 +1,79 @@
-name: Build Sim Orchestrator Service
+name: sim-orchestrator-service
 
 on:
   push:
-    branches:
-      - main
-      - development
+    branches: [main]
     paths:
-      - 'services/sim-orchestrator-service/**'
-      - '.github/workflows/sim-orchestrator-service.yaml'
-
-env:
-  TAG: "0.0.1"
+      - "services/sim-orchestrator-service/**"
+      - ".github/workflows/sim-orchestrator-service.yaml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "services/sim-orchestrator-service/**"
+      - ".github/workflows/sim-orchestrator-service.yaml"
+  workflow_dispatch:
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to DigitalOcean Container Registry
-        uses: docker/login-action@v3
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
-          registry: registry.digitalocean.com
-          username: docker
-          password: ${{ secrets.DO_API_TOKEN }}
+          workspaces: services/sim-orchestrator-service
+      - name: Build
+        working-directory: services/sim-orchestrator-service
+        run: cargo build --locked
+      - name: Test
+        working-directory: services/sim-orchestrator-service
+        run: cargo test --locked
 
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+  android-binary:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
         with:
-          context: ./services/sim-orchestrator-service
-          file: ./services/sim-orchestrator-service/Dockerfile
-          push: true
-          tags: registry.digitalocean.com/talentgraph-auth/54agent-sim-orchestrator-service:${{ env.TAG }}
+          ndk-version: r26b
+          add-to-path: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/sim-orchestrator-service
+      - name: Cross-compile aarch64-linux-android
+        working-directory: services/sim-orchestrator-service
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+          CC_aarch64_linux_android: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+          AR_aarch64_linux_android: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+        run: cargo build --release --target aarch64-linux-android --locked
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-orchestrator-aarch64
+          path: services/sim-orchestrator-service/target/aarch64-linux-android/release/sim-orchestrator
+          retention-days: 30
+      - name: Refresh bundled Android asset
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          cp services/sim-orchestrator-service/target/aarch64-linux-android/release/sim-orchestrator \
+             uis/agent_uis/pos-agent-app/android/app/src/main/assets/sim-orchestrator
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add uis/agent_uis/pos-agent-app/android/app/src/main/assets/sim-orchestrator
+          git diff --cached --quiet || git commit -m "chore(pos-agent): refresh sim-orchestrator android binary [skip ci]"
+          git push
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        working-directory: services/sim-orchestrator-service
+        run: docker build -t sim-orchestrator-service:ci .

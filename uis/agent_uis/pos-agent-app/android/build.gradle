@@ -22,3 +22,13 @@ allprojects {
 
 apply plugin: "expo-root-project"
 apply plugin: "com.facebook.react.rootproject"
+
+ext {
+  compileSdkVersion = 35
+  targetSdkVersion = 35
+  minSdkVersion = 24
+  TextRecognition_compileSdkVersion = 35
+  TextRecognition_targetSdkVersion = 35
+  TextRecognition_minSdkVersion = 24
+  TextRecognition_buildToolsVersion = '35.0.0'
+}

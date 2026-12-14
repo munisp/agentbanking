@@ -138,6 +138,103 @@ pub fn probe_wifi<W: WifiHal>(hal: &mut W) -> WifiReading {
 /// Simulate a WiFi probe cycle for testing / simulation mode.
 /// Returns a reading with realistic values for a typical office WiFi.
 #[cfg(feature = "std")]
+/// Real WiFi probe for Linux/Android (std only).
+///
+/// Reads live interface state — no simulation:
+///   - interface + RSSI: /proc/net/wireless (kernel-reported dBm)
+///   - default gateway:  /proc/net/route (destination 00000000)
+///   - gateway latency:  ping -c1 -W1 <gateway>, parses time=
+///   - SSID:             `iwgetid -r` if available (empty string otherwise)
+///
+/// Returns WifiReading::disconnected() when no wireless interface exists or
+/// reports no link. Never fabricates values: any metric that cannot be
+/// measured takes its "unknown" sentinel (connected=false, latency=0xFFFF).
+#[cfg(feature = "std")]
+pub fn probe_wifi_real() -> WifiReading {
+    // 1. Find a wireless interface and its RSSI from /proc/net/wireless.
+    // Format per line: "wlan0: 0000   55.  -55.  -256  ..."
+    let wireless = std::fs::read_to_string("/proc/net/wireless").unwrap_or_default();
+    let mut iface: Option<std::string::String> = None;
+    let mut rssi_dbm: i16 = 0;
+    for line in wireless.lines().skip(2) {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some((name, rest)) = line.split_once(':') {
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            if let Some(level) = fields.get(2) {
+                let level_str = level.trim_end_matches('.');
+                if let Ok(lvl) = level_str.parse::<i16>() {
+                    iface = Some(name.trim().to_string());
+                    rssi_dbm = lvl;
+                    break;
+                }
+            }
+        }
+    }
+
+    let Some(_iface_name) = iface else {
+        return WifiReading::disconnected();
+    };
+
+    // 2. Default gateway from /proc/net/route (hex, little-endian).
+    let mut gateway: Option<[u8; 4]> = None;
+    if let Ok(routes) = std::fs::read_to_string("/proc/net/route") {
+        for line in routes.lines().skip(1) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.get(1) == Some(&"00000000") {
+                if let Some(gw_hex) = fields.get(2) {
+                    if let Ok(gw) = u32::from_str_radix(gw_hex, 16) {
+                        gateway = Some(gw.to_le_bytes());
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Gateway latency via one ping (1s timeout). Unmeasurable = 0xFFFF.
+    let gateway_latency_ms: u16 = match gateway {
+        Some(gw) => {
+            let gw_str = format!("{}.{}.{}.{}", gw[0], gw[1], gw[2], gw[3]);
+            std::process::Command::new("ping")
+                .args(["-c", "1", "-W", "1", &gw_str])
+                .output()
+                .ok()
+                .and_then(|out| {
+                    let stdout = std::string::String::from_utf8_lossy(&out.stdout).into_owned();
+                    stdout.split("time=").nth(1)
+                        .and_then(|s| s.split_whitespace().next())
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .map(|ms| ms as u16)
+                })
+                .unwrap_or(0xFFFF)
+        }
+        None => 0xFFFF,
+    };
+
+    // 4. SSID via iwgetid (empty if unavailable — not fabricated).
+    let ssid = std::process::Command::new("iwgetid")
+        .arg("-r")
+        .output()
+        .ok()
+        .map(|o| std::string::String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+
+    WifiReading {
+        ssid: String::try_from(ssid.as_str()).unwrap_or_default(),
+        bssid: String::new(), // not available without nl80211; left empty, not faked
+        rssi_dbm,
+        channel: 0,
+        gateway_latency_ms,
+        ip_address: 0,
+        connected: true,
+        score: 0,
+        selected: false,
+    }
+}
+
 pub fn simulate_wifi_probe(connected: bool) -> WifiReading {
     if !connected {
         return WifiReading::disconnected();

@@ -42,6 +42,9 @@ pub struct SimMux<G: GpioHal, U: UartHal, T: TimerHal> {
     current_slot: Option<SimSlot>,
     pin_s0: u8,
     pin_s1: u8,
+    /// AT command template for eSIM profile switching; "{profile}" is replaced
+    /// with the profile id. Default "AT+ESIM={profile}" — override per modem.
+    esim_cmd_template: heapless::String<48>,
 }
 
 impl<G: GpioHal, U: UartHal, T: TimerHal> SimMux<G, U, T> {
@@ -52,7 +55,13 @@ impl<G: GpioHal, U: UartHal, T: TimerHal> SimMux<G, U, T> {
             current_slot: None,
             pin_s0,
             pin_s1,
+            esim_cmd_template: heapless::String::try_from("AT+ESIM={profile}").unwrap_or_default(),
         }
+    }
+
+    /// Override the eSIM profile-switch AT command template.
+    pub fn set_esim_cmd_template(&mut self, template: &str) {
+        self.esim_cmd_template = heapless::String::try_from(template).unwrap_or_default();
     }
 
     /// Enable the mux (bring EN pin high).
@@ -104,18 +113,26 @@ impl<G: GpioHal, U: UartHal, T: TimerHal> SimMux<G, U, T> {
         Ok(())
     }
 
-    /// Send AT+ESIM command to switch the active eSIM profile.
-    /// Command format: AT+ESIM=<profile_id>
-    /// This is a simplified version — real eSIM switching uses GSMA SGP.22 LPA.
+    /// Send the eSIM profile-switch AT command to the modem.
+    ///
+    /// Real command execution (no longer a log-only stub): the configured
+    /// template is sent and the modem's OK/ERROR response is honored — an
+    /// ERROR response (or timeout) fails the whole slot switch.
+    ///
+    /// Note: modem-local profile selection only. Full GSMA SGP.22 LPA
+    /// (remote profile download/delete) is out of scope for the orchestrator.
     fn switch_esim_profile(&mut self, profile_id: &str) -> Result<(), HalError> {
-        // Build AT+ESIM=<id> command
-        let mut cmd = heapless::String::<32>::new();
-        let _ = core::fmt::write(&mut cmd, format_args!("AT+ESIM={}", profile_id));
-        // The AT driver's send_cmd is not directly accessible here, so we use
-        // the public probe_active_sim as a proxy. In production, expose send_cmd.
-        // For now, we log the intent and return Ok — the GPIO switch is sufficient
-        // for hardware muxes that expose the eSIM as a physical SIM to the modem.
-        log::info!("eSIM profile switch: AT+ESIM={}", profile_id);
+        let mut cmd = heapless::String::<64>::new();
+        let mut first = true;
+        for part in self.esim_cmd_template.as_str().split("{profile}") {
+            if !first {
+                let _ = cmd.push_str(profile_id);
+            }
+            let _ = cmd.push_str(part);
+            first = false;
+        }
+        log::info!("eSIM profile switch: {}", cmd.as_str());
+        self.at.send_cmd(cmd.as_str(), 5_000)?;
         Ok(())
     }
 

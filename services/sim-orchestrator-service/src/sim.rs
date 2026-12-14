@@ -33,7 +33,7 @@ impl<U: UartHal, T: TimerHal> AtDriver<U, T> {
 
     /// Send an AT command and read the response lines until "OK" or "ERROR".
     /// Returns the response lines (excluding the echo and OK/ERROR line).
-    fn send_cmd(
+    pub(crate) fn send_cmd(
         &mut self,
         cmd: &str,
         timeout_ms: u32,

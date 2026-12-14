@@ -167,3 +167,49 @@ impl GpioHal for SysfsGpioHal {
         Ok(v.trim() == "1")
     }
 }
+
+// ── Null GPIO ─────────────────────────────────────────────────────────────────
+
+/// No-op GPIO used when sysfs GPIO is unavailable (emulators, containers,
+/// boards where the mux is firmware-controlled). Probing still runs live over
+/// the real UART; mux line changes are logged instead of driven. Explicitly
+/// NOT silent: activation logs at warn level so operators know the physical
+/// mux is not being driven.
+pub struct NullGpioHal {
+    pins: std::collections::HashMap<u8, bool>,
+}
+
+impl NullGpioHal {
+    pub fn new() -> Self {
+        log::warn!("GPIO unavailable — NullGpioHal active: mux select lines will NOT be driven (firmware-controlled mux assumed)");
+        NullGpioHal { pins: std::collections::HashMap::new() }
+    }
+}
+
+impl Default for NullGpioHal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GpioHal for NullGpioHal {
+    fn set_pin(&mut self, pin: u8, high: bool) -> Result<(), HalError> {
+        log::debug!("NullGpio: pin {} -> {}", pin, high);
+        self.pins.insert(pin, high);
+        Ok(())
+    }
+
+    fn get_pin(&self, pin: u8) -> Result<bool, HalError> {
+        Ok(self.pins.get(&pin).copied().unwrap_or(false))
+    }
+}
+
+/// Allow boxed GPIO implementations (sysfs vs null fallback) behind one type.
+impl GpioHal for Box<dyn GpioHal + Send> {
+    fn set_pin(&mut self, pin: u8, high: bool) -> Result<(), HalError> {
+        (**self).set_pin(pin, high)
+    }
+    fn get_pin(&self, pin: u8) -> Result<bool, HalError> {
+        (**self).get_pin(pin)
+    }
+}

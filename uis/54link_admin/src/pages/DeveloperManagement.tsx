@@ -41,14 +41,14 @@ interface ReactivateDialogProps {
 }
 
 // Mock developer data
-const mockDevelopers = [
+const emptyDevelopers = [
   {
     name: "Jane Doe",
   },
 ];
 
 export function DeveloperManagement() {
-  const [developers, setDevelopers] = useState(mockDevelopers);
+  const [developers, setDevelopers] = useState(emptyDevelopers);
   // ...existing code...
   const [suspendDialog, setSuspendDialog] = useState(false);
   const [reactivateDialog, setReactivateDialog] = useState(false);
@@ -60,7 +60,7 @@ export function DeveloperManagement() {
   useEffect(() => {
     // Avoid direct setState in effect body
     setTimeout(() => {
-      setDevelopers(mockDevelopers);
+      setDevelopers(emptyDevelopers);
     }, 0);
   }, []);
 

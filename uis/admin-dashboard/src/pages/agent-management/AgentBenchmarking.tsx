@@ -6,7 +6,7 @@ import { Trophy } from "lucide-react";
 export default function AgentBenchmarking() {
   // No live data source is wired to this page — render an honest empty
   // state instead of fabricated rows.
-  const mockData: any[] = [];
+  const rows: any[] = [];
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState<"overview" | "details" | "history" | "settings">("overview");
 
@@ -19,7 +19,7 @@ export default function AgentBenchmarking() {
 
   const columns = ["Agent", "Score", "Percentile", "Rank", "Trend"];
 
-  const filtered = mockData.filter(
+  const filtered = rows.filter(
     r =>
       r.col1.toLowerCase().includes(search.toLowerCase()) ||
       r.col2.toLowerCase().includes(search.toLowerCase())

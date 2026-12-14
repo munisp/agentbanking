@@ -21,115 +21,15 @@ import {
     YAxis,
 } from "recharts";
 
-const mockSystemMetrics = {
-  cpuUsage: 45.2,
-  memoryUsage: 62.5,
-  diskUsage: 75.3,
-  networkIn: 125.4,
-  networkOut: 89.7,
-  uptime: 99.98,
-};
+const systemMetrics = { cpuUsage: 0, memoryUsage: 0, diskUsage: 0, networkIn: 0, networkOut: 0, uptime: 0 }; // telemetry backend not wired yet
 
-const mockCPUData = [
-  { time: "00:00", usage: 35 },
-  { time: "04:00", usage: 25 },
-  { time: "08:00", usage: 55 },
-  { time: "12:00", usage: 65 },
-  { time: "16:00", usage: 52 },
-  { time: "20:00", usage: 45 },
-];
+const cpuData: any[] = []; // telemetry backend not wired yet
 
-const mockMemoryData = [
-  { time: "00:00", usage: 50 },
-  { time: "04:00", usage: 48 },
-  { time: "08:00", usage: 62 },
-  { time: "12:00", usage: 70 },
-  { time: "16:00", usage: 65 },
-  { time: "20:00", usage: 62 },
-];
+const memoryData: any[] = []; // telemetry backend not wired yet
 
-const mockServices = [
-  {
-    name: "API Gateway",
-    status: "healthy",
-    uptime: 99.99,
-    responseTime: 45,
-    requests: 125000,
-  },
-  {
-    name: "Database",
-    status: "healthy",
-    uptime: 99.95,
-    responseTime: 12,
-    requests: 89000,
-  },
-  {
-    name: "Authentication",
-    status: "healthy",
-    uptime: 99.98,
-    responseTime: 32,
-    requests: 45000,
-  },
-  {
-    name: "Payment Service",
-    status: "degraded",
-    uptime: 98.5,
-    responseTime: 156,
-    requests: 34000,
-  },
-  {
-    name: "Notification Service",
-    status: "healthy",
-    uptime: 99.92,
-    responseTime: 67,
-    requests: 67000,
-  },
-  {
-    name: "Analytics",
-    status: "healthy",
-    uptime: 99.85,
-    responseTime: 89,
-    requests: 23000,
-  },
-];
+const services: any[] = []; // telemetry backend not wired yet
 
-const mockAPIEndpoints = [
-  {
-    endpoint: "/api/v1/transactions",
-    calls: 45000,
-    avgTime: 45,
-    errors: 12,
-    status: "healthy",
-  },
-  {
-    endpoint: "/api/v1/users",
-    calls: 23000,
-    avgTime: 32,
-    errors: 5,
-    status: "healthy",
-  },
-  {
-    endpoint: "/api/v1/accounts",
-    calls: 18000,
-    avgTime: 38,
-    errors: 8,
-    status: "healthy",
-  },
-  {
-    endpoint: "/api/v1/payments",
-    calls: 34000,
-    avgTime: 156,
-    errors: 234,
-    status: "degraded",
-  },
-  {
-    endpoint: "/api/v1/reports",
-    calls: 8000,
-    avgTime: 189,
-    errors: 3,
-    status: "healthy",
-  },
-];
+const apiEndpoints: any[] = []; // telemetry backend not wired yet
 
 const PerformanceMonitoring: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
@@ -203,14 +103,14 @@ const PerformanceMonitoring: React.FC = () => {
             <Activity className="w-5 h-5 text-[var(--tenant-primary-color,#002082)]" />
           </div>
           <p
-            className={`text-2xl font-bold ${getMetricColor(mockSystemMetrics.cpuUsage, 100)}`}
+            className={`text-2xl font-bold ${getMetricColor(systemMetrics.cpuUsage, 100)}`}
           >
-            {mockSystemMetrics.cpuUsage}%
+            {systemMetrics.cpuUsage}%
           </p>
           <div className="mt-3 bg-gray-200 rounded-full h-2">
             <div
               className="bg-[var(--tenant-primary-color,#002082)] h-2 rounded-full"
-              style={{ width: `${mockSystemMetrics.cpuUsage}%` }}
+              style={{ width: `${systemMetrics.cpuUsage}%` }}
             ></div>
           </div>
         </div>
@@ -221,14 +121,14 @@ const PerformanceMonitoring: React.FC = () => {
             <Database className="w-5 h-5 text-purple-500" />
           </div>
           <p
-            className={`text-2xl font-bold ${getMetricColor(mockSystemMetrics.memoryUsage, 100)}`}
+            className={`text-2xl font-bold ${getMetricColor(systemMetrics.memoryUsage, 100)}`}
           >
-            {mockSystemMetrics.memoryUsage}%
+            {systemMetrics.memoryUsage}%
           </p>
           <div className="mt-3 bg-gray-200 rounded-full h-2">
             <div
               className="bg-purple-600 h-2 rounded-full"
-              style={{ width: `${mockSystemMetrics.memoryUsage}%` }}
+              style={{ width: `${systemMetrics.memoryUsage}%` }}
             ></div>
           </div>
         </div>
@@ -239,14 +139,14 @@ const PerformanceMonitoring: React.FC = () => {
             <Server className="w-5 h-5 text-orange-500" />
           </div>
           <p
-            className={`text-2xl font-bold ${getMetricColor(mockSystemMetrics.diskUsage, 100)}`}
+            className={`text-2xl font-bold ${getMetricColor(systemMetrics.diskUsage, 100)}`}
           >
-            {mockSystemMetrics.diskUsage}%
+            {systemMetrics.diskUsage}%
           </p>
           <div className="mt-3 bg-gray-200 rounded-full h-2">
             <div
               className="bg-orange-600 h-2 rounded-full"
-              style={{ width: `${mockSystemMetrics.diskUsage}%` }}
+              style={{ width: `${systemMetrics.diskUsage}%` }}
             ></div>
           </div>
         </div>
@@ -257,7 +157,7 @@ const PerformanceMonitoring: React.FC = () => {
             <TrendingUp className="w-5 h-5 text-green-500" />
           </div>
           <p className="text-2xl font-bold text-green-600">
-            {mockSystemMetrics.networkIn}
+            {systemMetrics.networkIn}
           </p>
           <p className="text-xs text-gray-500 mt-1">MB/s</p>
         </div>
@@ -268,7 +168,7 @@ const PerformanceMonitoring: React.FC = () => {
             <TrendingUp className="w-5 h-5 text-[var(--tenant-primary-color,#002082)]" />
           </div>
           <p className="text-2xl font-bold text-[var(--tenant-primary-color,#002082)]">
-            {mockSystemMetrics.networkOut}
+            {systemMetrics.networkOut}
           </p>
           <p className="text-xs text-gray-500 mt-1">MB/s</p>
         </div>
@@ -279,7 +179,7 @@ const PerformanceMonitoring: React.FC = () => {
             <Zap className="w-5 h-5 text-yellow-500" />
           </div>
           <p className="text-2xl font-bold text-green-600">
-            {mockSystemMetrics.uptime}%
+            {systemMetrics.uptime}%
           </p>
           <p className="text-xs text-gray-500 mt-1">Last 30 days</p>
         </div>
@@ -292,7 +192,7 @@ const PerformanceMonitoring: React.FC = () => {
             CPU Usage (24 Hours)
           </h3>
           <ResponsiveContainer width="100%" height={250}>
-            <AreaChart data={mockCPUData}>
+            <AreaChart data={cpuData}>
               <defs>
                 <linearGradient id="colorCPU" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="var(--tenant-primary-color,#002082)" stopOpacity={0.8} />
@@ -319,7 +219,7 @@ const PerformanceMonitoring: React.FC = () => {
             Memory Usage (24 Hours)
           </h3>
           <ResponsiveContainer width="100%" height={250}>
-            <AreaChart data={mockMemoryData}>
+            <AreaChart data={memoryData}>
               <defs>
                 <linearGradient id="colorMemory" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#8B5CF6" stopOpacity={0.8} />
@@ -371,7 +271,7 @@ const PerformanceMonitoring: React.FC = () => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {mockServices.map((service, index) => (
+              {services.map((service, index) => (
                 <tr key={index} className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex items-center">
@@ -433,7 +333,7 @@ const PerformanceMonitoring: React.FC = () => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {mockAPIEndpoints.map((endpoint, index) => (
+              {apiEndpoints.map((endpoint, index) => (
                 <tr key={index} className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-900">
                     {endpoint.endpoint}

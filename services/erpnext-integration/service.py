@@ -150,7 +150,7 @@ class ERPNextClient:
             return result
         except Exception as e:
             logger.error(f"ERPNext create_sales_invoice failed: {e}")
-            return {"name": f"SINV-{uuid4().hex[:8].upper()}", "status": "Draft"}
+            raise RuntimeError(f"ERPNext create_sales_invoice failed: {e}") from e
 
     # ─── Journal Entries ──────────────────────
 
@@ -178,7 +178,7 @@ class ERPNextClient:
             return result
         except Exception as e:
             logger.error(f"ERPNext create_journal_entry failed: {e}")
-            return {"name": f"JV-{uuid4().hex[:8].upper()}", "status": "Draft"}
+            raise RuntimeError(f"ERPNext create_journal_entry failed: {e}") from e
 
     # ─── Financial Reports ────────────────────
 
@@ -197,7 +197,7 @@ class ERPNextClient:
             })
         except Exception as e:
             logger.error(f"ERPNext get_profit_loss failed: {e}")
-            return self._mock_profit_loss(from_date, to_date)
+            raise RuntimeError(f"ERPNext get_profit_loss failed: {e}") from e
 
     def get_balance_sheet(self, company: str, as_of_date: str) -> Dict:
         """Get Balance Sheet from ERPNext."""
@@ -212,7 +212,7 @@ class ERPNextClient:
             })
         except Exception as e:
             logger.error(f"ERPNext get_balance_sheet failed: {e}")
-            return self._mock_balance_sheet(as_of_date)
+            raise RuntimeError(f"ERPNext get_balance_sheet failed: {e}") from e
 
     def get_cash_flow(self, company: str, from_date: str, to_date: str) -> Dict:
         """Get Cash Flow statement from ERPNext."""

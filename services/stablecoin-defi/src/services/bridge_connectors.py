@@ -352,11 +352,14 @@ class ComprehensiveBridgeConnector:
             async with session.post(
                 f"{config.api_endpoint}/bridge/transfer",
                 json=payload,
-                headers={"Authorization": "Bearer mock_api_key"}
+                headers={"Authorization": f"Bearer {os.getenv('BRIDGE_API_KEY', '')}"}
             ) as response:
                 if response.status == 200:
                     result = await response.json()
-                    return result.get("transactionHash", f"mock_tx_{transfer.transfer_id[:8]}")
+                    tx_hash = result.get("transactionHash")
+                    if not tx_hash:
+                        raise RuntimeError("LayerZero response did not include transactionHash")
+                    return tx_hash
                 else:
                     raise Exception(f"LayerZero API error: {response.status}")
     
@@ -366,8 +369,7 @@ class ComprehensiveBridgeConnector:
 
         logging.info(f"Executing Chainlink CCIP transfer: {transfer.transfer_id}")
         
-        # Simulate CCIP transfer
-        return f"ccip_tx_{transfer.transfer_id[:12]}"
+        raise RuntimeError("ccip bridge execution backend is not configured")
     
     async def _execute_wormhole_transfer(self, transfer: CrossChainTransfer, 
                                       config: BridgeConfig) -> str:
@@ -375,8 +377,7 @@ class ComprehensiveBridgeConnector:
 
         logging.info(f"Executing Wormhole transfer: {transfer.transfer_id}")
         
-        # Simulate Wormhole transfer
-        return f"wormhole_tx_{transfer.transfer_id[:12]}"
+        raise RuntimeError("wormhole bridge execution backend is not configured")
     
     async def _execute_multichain_transfer(self, transfer: CrossChainTransfer, 
                                          config: BridgeConfig) -> str:
@@ -384,8 +385,7 @@ class ComprehensiveBridgeConnector:
 
         logging.info(f"Executing Multichain transfer: {transfer.transfer_id}")
         
-        # Simulate Multichain transfer
-        return f"multichain_tx_{transfer.transfer_id[:12]}"
+        raise RuntimeError("multichain bridge execution backend is not configured")
     
     async def _execute_synapse_transfer(self, transfer: CrossChainTransfer, 
                                       config: BridgeConfig) -> str:
@@ -393,8 +393,7 @@ class ComprehensiveBridgeConnector:
 
         logging.info(f"Executing Synapse transfer: {transfer.transfer_id}")
         
-        # Simulate Synapse transfer
-        return f"synapse_tx_{transfer.transfer_id[:12]}"
+        raise RuntimeError("synapse bridge execution backend is not configured")
     
     async def _execute_hop_transfer(self, transfer: CrossChainTransfer, 
                                   config: BridgeConfig) -> str:
@@ -402,8 +401,7 @@ class ComprehensiveBridgeConnector:
 
         logging.info(f"Executing Hop transfer: {transfer.transfer_id}")
         
-        # Simulate Hop transfer
-        return f"hop_tx_{transfer.transfer_id[:12]}"
+        raise RuntimeError("hop bridge execution backend is not configured")
     
     async def track_transfer_status(self, transfer_id: str) -> CrossChainTransfer:
         """Track the status of a cross-chain transfer."""
@@ -412,19 +410,7 @@ class ComprehensiveBridgeConnector:
         
         transfer = self.active_transfers[transfer_id]
         
-        # Simulate status checking
-        if transfer.status == TransferStatus.PROCESSING:
-            # Simulate random completion
-            import random
-            if random.random() > 0.7:  # 30% chance of completion
-                transfer.status = TransferStatus.CONFIRMED
-                transfer.completed_at = time.time()
-                transfer.destination_hash = f"dest_tx_{transfer_id[:8]}"
-                
-                # Move to history
-                self.transfer_history.append(transfer)
-                del self.active_transfers[transfer_id]
-        
+        # No background confirmation worker is wired; report the persisted state only.
         return transfer
     
     def get_bridge_analytics(self) -> Dict[str, Any]:

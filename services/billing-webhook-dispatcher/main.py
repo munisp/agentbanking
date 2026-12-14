@@ -201,7 +201,7 @@ class WebhookDispatcher:
             signature = self._sign_payload(payload, config.secret_key)
             logger.info(f"[Dispatch] Sending {event_type} to {config.endpoint_url} (sig={signature[:16]}...)")
 
-            # Attempt delivery (simulated)
+            # Attempt real HTTP delivery
             success = self._attempt_delivery(delivery, config, signature)
 
             if success:

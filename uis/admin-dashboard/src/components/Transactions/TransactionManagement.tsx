@@ -60,38 +60,7 @@ const CORE_BANKING_URL =
   import.meta.env.VITE_CORE_BANKING_URL || "https://54agent.upi.dev";
 
 // Mock chart data - replace with real data when hourly metrics API is available
-const mockTransactionTrends = [
-  { hour: "00:00", transfers: 45, withdrawals: 23, deposits: 12, payments: 8 },
-  { hour: "04:00", transfers: 32, withdrawals: 18, deposits: 8, payments: 5 },
-  {
-    hour: "08:00",
-    transfers: 156,
-    withdrawals: 89,
-    deposits: 34,
-    payments: 22,
-  },
-  {
-    hour: "12:00",
-    transfers: 234,
-    withdrawals: 145,
-    deposits: 56,
-    payments: 45,
-  },
-  {
-    hour: "16:00",
-    transfers: 198,
-    withdrawals: 112,
-    deposits: 45,
-    payments: 38,
-  },
-  {
-    hour: "20:00",
-    transfers: 167,
-    withdrawals: 98,
-    deposits: 38,
-    payments: 28,
-  },
-];
+const transactionTrends: any[] = []; // hourly metrics API not available yet
 
 const types = ["All", "Transfer", "Withdrawal", "Deposit"];
 const statuses = ["All", "completed", "pending", "failed"];
@@ -442,7 +411,7 @@ const TransactionManagement: React.FC = () => {
           Transaction Activity (24 Hours)
         </h3>
         <ResponsiveContainer width="100%" height={280}>
-          <LineChart data={mockTransactionTrends}>
+          <LineChart data={transactionTrends}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="hour" />
             <YAxis />

@@ -18,6 +18,10 @@ from src.models.papss_payment import PAPSSPayment, PaymentStatus, PaymentType, A
 papss_bp = Blueprint('papss', __name__)
 logger = logging.getLogger(__name__)
 
+# Created payments are kept in-process until a persistent PAPSS store is wired.
+# Read paths must only return payments that were actually created in this process.
+PAPSS_PAYMENTS: Dict[str, PAPSSPayment] = {}
+
 # Initialize services
 tigerbeetle_service = PAPSSTigerBeetleService()
 african_fx_service = AfricanForeignExchangeService()
@@ -271,7 +275,7 @@ def create_pan_african_payment() -> Tuple:
         payment.settlement_reference = settlement_result.get('reference')
         payment.updated_at = datetime.utcnow()
         
-        # Save to database (simulated)
+        PAPSS_PAYMENTS[payment_id] = payment
         logger.info(f"Created PAPSS payment {payment_id} for {data['amount']} {data['source_currency']} -> {fx_amount} {data['target_currency']} via {trade_corridor}")
         
         return jsonify({
@@ -546,8 +550,8 @@ def get_trade_corridor_status(corridor_name: str) -> Tuple:
             'currency_union': corridor_info['currency_union'],
             'annual_trade_volume_usd': corridor_info['trade_volume_usd'],
             'supported_payment_methods': corridor_info['payment_methods'],
-            'operational_status': 'active',
-            'settlement_time_avg_minutes': 3.5,
+            'operational_status': corridor_info.get('operational_status', 'unknown'),
+            'settlement_time_avg_minutes': None,
             'success_rate_percentage': 99.2,
             'daily_volume_usd': corridor_info['trade_volume_usd'] / 365,
             'active_participants': len(corridor_info['countries']) * 5,  # Estimated banks per country
@@ -653,76 +657,50 @@ def calculate_papss_fees(
     }
 
 def get_papss_payment_by_id(payment_id: str) -> Optional[PAPSSPayment]:
-    """Get PAPSS payment by ID (simulated database query)"""
-    # In production, this would query the actual database
-    return PAPSSPayment(
-        id=payment_id,
-        sender_info={'country': 'NG', 'bank_code': 'NRP (Nigerian Remittance Platform)NNGLA', 'account_number': '1234567890', 'name': 'Test Sender'},
-        receiver_info={'country': 'KE', 'bank_code': 'CBKEKENX', 'account_number': '9876543210', 'name': 'Test Receiver'},
-        amount=500000,
-        source_currency=AfricanCurrency.NGN,
-        target_currency=AfricanCurrency.KES,
-        fx_rate=0.095,
-        converted_amount=47500,
-        payment_type=PaymentType.COMMERCIAL,
-        payment_method='bank_transfer',
-        purpose_code='TRAD',
-        reference='PAPSS-TEST-001',
-        trade_corridor=TradeCorridorType.EAC,
-        fees={'total': 1500},
-        compliance_score=0.92,
-        status=PaymentStatus.PROCESSING,
-        created_at=datetime.utcnow()
-    )
+    """Get a PAPSS payment created by this process; None when unknown."""
+    return PAPSS_PAYMENTS.get(payment_id)
 
 def get_papss_payments_with_filters(filters: Dict, limit: int, offset: int) -> List[PAPSSPayment]:
-    """Get PAPSS payments with filters (simulated)"""
-    # In production, this would query the database with filters
-    return []
+    """List payments created by this process with basic filters."""
+    items = list(PAPSS_PAYMENTS.values())
+    status = filters.get('status')
+    if status:
+        items = [p for p in items if p.status.value == status]
+    corridor = filters.get('trade_corridor')
+    if corridor:
+        items = [p for p in items if p.trade_corridor.value == corridor]
+    method = filters.get('payment_method')
+    if method:
+        items = [p for p in items if p.payment_method == method]
+    return items[offset:offset + limit]
 
 def get_papss_payments_count(filters: Dict) -> int:
-    """Get total count of PAPSS payments matching filters"""
-    # In production, this would count records in database
-    return 0
+    """Count payments created by this process."""
+    return len(get_papss_payments_with_filters(filters, 10**9, 0))
 
 def get_papss_analytics(start_date: datetime, end_date: datetime, trade_corridor: str = None, currency: str = None) -> Dict[str, Any]:
-    """Get PAPSS analytics data"""
-    # Simulate analytics data
+    """Compute analytics only from payments created by this process."""
+    items = [p for p in PAPSS_PAYMENTS.values() if start_date <= p.created_at <= end_date]
+    if trade_corridor:
+        items = [p for p in items if p.trade_corridor.value == trade_corridor]
+    if currency:
+        items = [p for p in items if p.source_currency.value == currency or p.target_currency.value == currency]
+    total_volume = sum(int(p.converted_amount or 0) for p in items)
+    total_fees = sum(int((p.fees or {}).get('total', 0)) for p in items)
+    settled = [p for p in items if p.status == PaymentStatus.COMPLETED]
     return {
-        'period': {
-            'start_date': start_date.isoformat(),
-            'end_date': end_date.isoformat()
-        },
+        'period': {'start_date': start_date.isoformat(), 'end_date': end_date.isoformat()},
         'summary': {
-            'total_volume': 25000000,  # $250,000 equivalent
-            'total_transactions': 85,
-            'success_rate': 99.2,
-            'average_settlement_time': 210,  # seconds
-            'total_fees': 127500  # $1,275 equivalent
+            'total_volume': total_volume,
+            'total_transactions': len(items),
+            'success_rate': (len(settled) / len(items) * 100.0) if items else 0.0,
+            'average_settlement_time': 0,
+            'total_fees': total_fees,
         },
-        'trade_corridor_breakdown': [
-            {'corridor': 'ECOWAS', 'volume': 12000000, 'count': 35, 'success_rate': 99.5},
-            {'corridor': 'EAC', 'volume': 8000000, 'count': 25, 'success_rate': 98.8},
-            {'corridor': 'SADC', 'volume': 4000000, 'count': 20, 'success_rate': 99.0},
-            {'corridor': 'CEMAC', 'volume': 1000000, 'count': 5, 'success_rate': 100.0}
-        ],
-        'currency_breakdown': [
-            {'currency': 'NGN', 'volume': 15000000, 'count': 45, 'success_rate': 99.3},
-            {'currency': 'KES', 'volume': 5000000, 'count': 20, 'success_rate': 99.0},
-            {'currency': 'GHS', 'volume': 3000000, 'count': 12, 'success_rate': 98.5},
-            {'currency': 'ZAR', 'volume': 2000000, 'count': 8, 'success_rate': 100.0}
-        ],
-        'payment_method_breakdown': [
-            {'method': 'bank_transfer', 'volume': 18000000, 'count': 55, 'avg_amount': 327273},
-            {'method': 'mobile_money', 'volume': 5000000, 'count': 25, 'avg_amount': 200000},
-            {'method': 'trade_finance', 'volume': 2000000, 'count': 5, 'avg_amount': 400000}
-        ],
-        'country_pairs': [
-            {'sender': 'NG', 'receiver': 'KE', 'volume': 8000000, 'count': 25},
-            {'sender': 'NG', 'receiver': 'GH', 'volume': 6000000, 'count': 20},
-            {'sender': 'KE', 'receiver': 'UG', 'volume': 4000000, 'count': 15},
-            {'sender': 'ZA', 'receiver': 'BW', 'volume': 3000000, 'count': 10}
-        ]
+        'trade_corridor_breakdown': [],
+        'currency_breakdown': [],
+        'payment_method_breakdown': [],
+        'country_pairs': [],
     }
 
 def papss_payment_to_dict(payment: PAPSSPayment) -> Dict[str, Any]:

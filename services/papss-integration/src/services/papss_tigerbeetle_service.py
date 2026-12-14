@@ -930,36 +930,12 @@ Create account in TigerBeetle"""
             return []
     
     def _get_account_balance(self, account_id: int) -> Dict[str, Any]:
-        """Get account balance from TigerBeetle"""
-        try:
-            # Simulate balance query
-            balance_data = {
-                'account_id': account_id,
-                'debits_pending': 0,
-                'debits_posted': 250000,
-                'credits_pending': 0,
-                'credits_posted': 750000,  # Simulated balance
-                'timestamp': int(time.time())
-            }
-            
-            net_balance = balance_data['credits_posted'] - balance_data['debits_posted']
-            pending_balance = balance_data['credits_pending'] - balance_data['debits_pending']
-            
-            return {
-                'account_id': account_id,
-                'available_balance': net_balance,
-                'pending_balance': pending_balance,
-                'total_balance': net_balance + pending_balance,
-                'debits_posted': balance_data['debits_posted'],
-                'credits_posted': balance_data['credits_posted'],
-                'debits_pending': balance_data['debits_pending'],
-                'credits_pending': balance_data['credits_pending'],
-                'last_updated': datetime.fromtimestamp(balance_data['timestamp']).isoformat()
-            }
-            
-        except Exception as e:
-            logger.error(f"Error getting account balance for {account_id}: {e}")
-            raise
+        """Get account balance from TigerBeetle.
+
+        Balance reads must come from a real TigerBeetle lookup. No lookup client
+        is wired in this adapter yet, so fail closed rather than invent balances.
+        """
+        raise RuntimeError("TigerBeetle balance query is not wired")
     
     def _update_metrics(self, success: bool, latency_ms: float) -> None:
         """Update performance metrics"""

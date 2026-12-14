@@ -316,8 +316,8 @@ def extract_features(req: FraudDetectionRequest) -> Dict[str, float]:
     return features
 
 
-def ml_fraud_score(features: Dict[str, float]) -> float:
-    """Weighted ensemble fraud scoring (simulated gradient boosting)."""
+def heuristic_fraud_score(features: Dict[str, float]) -> float:
+    """Deterministic weighted heuristic score (not an ML model)."""
     weights = {
         "business_type_risk": 0.10,
         "industry_risk": 0.20,
@@ -485,7 +485,7 @@ async def detect_fraud(
     features = extract_features(req)
 
     # Compute fraud score
-    fraud_score = ml_fraud_score(features)
+    fraud_score = heuristic_fraud_score(features)
 
     # Determine level
     if fraud_score >= 75:

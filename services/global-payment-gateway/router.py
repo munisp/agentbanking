@@ -333,7 +333,10 @@ def refund_transaction(transaction_id: str, db: Session = Depends(get_db)):
             detail=f"Transaction must be in 'SUCCESS' status to be refunded. Current status: {db_transaction.status.value}"
         )
         
-    # Simulate gateway refund call
+    # No refund adapter is wired; fail closed rather than marking refunded.
+    log_activity(db, db_transaction.id, models.ActivityType.GATEWAY_CALL, "Refund rejected: gateway refund adapter is not configured.")
+    db.commit()
+    raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="gateway refund adapter is not configured")
     db_transaction.status = models.TransactionStatus.REFUNDED
     
     log_activity(

@@ -332,20 +332,16 @@ async def run_archival(policy_id: str):
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=policy.retention_days)
 
-    # Simulate archival (production: query PostgreSQL, write to S3)
-    job.records_processed = 1000  # Simulated
-    job.records_archived = 950
-    job.records_deleted = 50 if policy.action == RetentionAction.DELETE else 0
-    job.archive_path = f"s3://{policy.archive_bucket}/{policy.data_type}/{cutoff.strftime('%Y/%m/%d')}/archive.{policy.archive_format}.{policy.compression}"
-    job.archive_size_bytes = 1024 * 1024 * 50  # 50MB simulated
-    job.status = "completed"
+    # No archival execution backend (PostgreSQL scan + object storage writer) is
+    # configured for this service yet. Fail closed rather than reporting a fake
+    # completed archival run.
+    job.status = "blocked"
     job.completed_at = datetime.now(timezone.utc).isoformat()
-
-    policy.last_run = job.completed_at
-    policy.records_archived += job.records_archived
-
     jobs[job.id] = job
-    return {"job": job.model_dump()}
+    raise HTTPException(
+        status_code=503,
+        detail="archival execution backend is not configured; no records were archived",
+    )
 
 
 @app.post("/archive/run-all")

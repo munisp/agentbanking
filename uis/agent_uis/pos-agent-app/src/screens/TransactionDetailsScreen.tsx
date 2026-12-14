@@ -58,6 +58,7 @@ export const TransactionDetailsScreen = () => {
   }, [transactionId]);
 
   const fetchTransactionDetails = async () => {
+    if (!transactionId) { setLoading(false); return; }
     try {
       setLoading(true);
       const response = await apiClient.get(`/transactions/${transactionId}`);

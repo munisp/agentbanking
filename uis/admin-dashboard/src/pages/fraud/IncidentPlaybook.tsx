@@ -12,7 +12,7 @@ export default function IncidentPlaybook() {
     { retry: 1 }
   );
   // Render only real backend data — no fabricated fallback rows.
-  const mockData = liveData ?? [];
+  const rows = liveData ?? [];
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState<
     "overview" | "details" | "history" | "settings"
@@ -27,7 +27,7 @@ export default function IncidentPlaybook() {
 
   const columns = ["Incident", "Severity", "Playbook", "Status", "Duration"];
 
-  const filtered = mockData.filter(
+  const filtered = rows.filter(
     // @ts-ignore Sprint 85 — Sprint 85: pre-existing type mismatch from router/page interface
     r =>
       r.col1.toLowerCase().includes(search.toLowerCase()) ||

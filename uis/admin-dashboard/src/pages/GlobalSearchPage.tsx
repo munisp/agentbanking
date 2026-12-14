@@ -16,11 +16,11 @@ import {
 
 // No client-side search index is bundled; until the search API is wired to
 // these lists the page honestly shows zero results rather than canned data.
-const mockAgents: any[] = [];
+const agents: any[] = [];
 
-const mockTransactions: any[] = [];
+const transactions: any[] = [];
 
-const mockCustomers: any[] = [];
+const customers: any[] = [];
 
 export default function GlobalSearchPage() {
   const [query, setQuery] = useState("");
@@ -30,7 +30,7 @@ export default function GlobalSearchPage() {
 
   const filteredAgents = useMemo(
     () =>
-      mockAgents.filter(
+      agents.filter(
         (a: any) =>
           a.name.toLowerCase().includes(q) ||
           a.code.toLowerCase().includes(q) ||
@@ -41,7 +41,7 @@ export default function GlobalSearchPage() {
 
   const filteredTx = useMemo(
     () =>
-      mockTransactions.filter(
+      transactions.filter(
         (t: any) =>
           t.ref.toLowerCase().includes(q) ||
           t.customer.toLowerCase().includes(q) ||
@@ -52,7 +52,7 @@ export default function GlobalSearchPage() {
 
   const filteredCustomers = useMemo(
     () =>
-      mockCustomers.filter(
+      customers.filter(
         (c: any) => c.name.toLowerCase().includes(q) || c.phone.includes(q)
       ),
     [q]

@@ -11,7 +11,7 @@ export default function TrainingCertification() {
     // @ts-ignore Sprint 85
     trpc.trainingCertification.list.useQuery(undefined, { retry: 1 }) as any;
   // Render only real backend data — no fabricated fallback rows.
-  const mockData = liveData ?? [];
+  const rows = liveData ?? [];
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState<
     "overview" | "details" | "history" | "settings"
@@ -26,7 +26,7 @@ export default function TrainingCertification() {
 
   const columns = ["Course", "Agent", "Progress", "Score", "Badge"];
 
-  const filtered = mockData.filter(
+  const filtered = rows.filter(
     // @ts-ignore Sprint 85 — Sprint 85: pre-existing type mismatch from router/page interface
     r =>
       r.col1.toLowerCase().includes(search.toLowerCase()) ||

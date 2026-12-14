@@ -42,6 +42,7 @@ const TransferTrackingScreen = () => {
   const { transferId } = (route.params as { transferId?: string }) || {};
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [transfer, setTransfer] = useState<TransferDetails | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 

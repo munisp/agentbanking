@@ -333,7 +333,7 @@ async def list_screening_results_endpoint(
 
     # Simulate fetching data with pagination/filtering/sorting
     results = service.list_screening_results(limit, offset, sort_by, filter_status)
-    total_count = 100 # Simulated total count
+    total_count = len(results)
 
     return PaginatedScreeningResults(
         total_count=total_count,

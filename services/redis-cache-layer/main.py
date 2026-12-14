@@ -22,6 +22,10 @@ from typing import Any, Dict, List, Optional, Callable
 from threading import Lock, Thread
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from enum import Enum
+try:
+    import redis as _redis_lib
+except Exception:
+    _redis_lib = None
 
 # --- Production: Graceful Shutdown ---
 import signal
@@ -188,6 +192,8 @@ class RedisCacheLayer:
         self.lock = Lock()
         self.inflight: Dict[str, bool] = {}  # Singleflight for stampede prevention
         self.subscriptions: Dict[str, List[Callable]] = {}
+        self.redis_url = os.getenv("REDIS_URL", "")
+        self.redis = _redis_lib.Redis.from_url(self.redis_url) if (self.redis_url and _redis_lib) else None
 
         # Cache configuration per entity type
         self.ttl_config = {
@@ -213,7 +219,7 @@ class RedisCacheLayer:
                 self.metrics.l1_hits += 1
             return entry.value
 
-        # L2: Redis (simulated - in production would call Redis)
+        # L2: Redis (enabled only when REDIS_URL is configured)
         redis_value = self._redis_get(key)
         if redis_value is not None:
             with self.lock:
@@ -291,21 +297,26 @@ class RedisCacheLayer:
                 del self.inflight[key]
 
     def _redis_get(self, key: str) -> Optional[Any]:
-        """Simulated Redis GET - in production uses redis-py."""
-        return None  # L2 miss in simulation
+        """Redis GET; L2 is disabled (miss) when REDIS_URL is not configured."""
+        if not self.redis:
+            return None
+        raw = self.redis.get(key)
+        return json.loads(raw) if raw is not None else None
 
     def _redis_set(self, key: str, value: Any, ttl: int) -> None:
-        """Simulated Redis SET with TTL."""
-        pass  # In production: redis.setex(key, ttl, json.dumps(value))
+        """Redis SETEX when configured."""
+        if self.redis:
+            self.redis.setex(key, ttl, json.dumps(value, default=str))
 
     def _redis_delete(self, key: str) -> None:
-        """Simulated Redis DEL."""
-        pass  # In production: redis.delete(key)
+        """Redis DEL when configured."""
+        if self.redis:
+            self.redis.delete(key)
 
     def _publish_invalidation(self, key: str, entity_type: str) -> None:
-        """Publish cache invalidation event via Redis pub/sub."""
-        # In production: redis.publish("cache:invalidate", json.dumps({...}))
-        pass
+        """Publish cache invalidation via Redis pub/sub when configured."""
+        if self.redis:
+            self.redis.publish("cache:invalidate", json.dumps({"key": key, "entity_type": entity_type}))
 
     def get_metrics(self) -> Dict:
         """Get cache performance metrics."""

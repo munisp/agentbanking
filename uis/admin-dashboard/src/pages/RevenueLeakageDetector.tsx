@@ -11,7 +11,7 @@ export default function RevenueLeakageDetector() {
     // @ts-ignore Sprint 85
     trpc.revenueLeakageDetector.getLeakageReport.useQuery(undefined, { retry: 1 });
   // Render only real backend data — no fabricated fallback rows.
-  const mockData = liveData?.items ?? [];
+  const rows = liveData?.items ?? [];
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState<
     "overview" | "details" | "history" | "settings"
@@ -26,7 +26,7 @@ export default function RevenueLeakageDetector() {
 
   const columns = ["Transaction", "Expected", "Actual", "Difference", "Status"];
 
-  const filtered = mockData.filter(
+  const filtered = rows.filter(
     // @ts-ignore Sprint 85 — Sprint 85: pre-existing type mismatch from router/page interface
     r =>
       r.col1.toLowerCase().includes(search.toLowerCase()) ||

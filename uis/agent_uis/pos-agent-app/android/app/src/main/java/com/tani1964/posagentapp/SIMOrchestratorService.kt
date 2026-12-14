@@ -91,6 +91,12 @@ class SIMOrchestratorService : Service() {
         val terminalId = prefs.getString("terminal_id", Build.SERIAL) ?: Build.SERIAL
         val platformUrl = prefs.getString("platform_url", "https://api.54agent.io") ?: "https://api.54agent.io"
         val apiKey      = prefs.getString("api_key", "54agent-sim-orchestrator-default-key") ?: "54agent-sim-orchestrator-default-key"
+        // Live hardware config — without a UART port the daemon runs in
+        // simulation mode and reports probe_source=simulated. Set the real
+        // modem UART (e.g. /dev/ttyUSB2 on Quectel EC25) per terminal model.
+        val uartPort   = prefs.getString("sim_uart_port", "/dev/ttyUSB0") ?: "/dev/ttyUSB0"
+        val gpioS0     = prefs.getString("sim_gpio_s0", "4") ?: "4"
+        val gpioS1     = prefs.getString("sim_gpio_s1", "5") ?: "5"
 
         monitorThread = Thread {
             while (!Thread.currentThread().isInterrupted) {
@@ -106,6 +112,12 @@ class SIMOrchestratorService : Service() {
                                 put("SIM_TERMINAL_ID",          terminalId)
                                 put("PLATFORM_API_URL",         platformUrl)
                                 put("SIM_API_KEY",              apiKey)
+                                put("SIM_UART_PORT",            uartPort)
+                                put("SIM_GPIO_S0",              gpioS0)
+                                put("SIM_GPIO_S1",              gpioS1)
+                                put("SIM_SWITCH_MARGIN_PCT",    "10")
+                                put("SIM_SWITCH_CONFIRM_CYCLES","3")
+                                put("SIM_SWITCH_MIN_DWELL_SECS","300")
                                 put("RUST_LOG",                 "info")
                                 put("SIM_PROBE_INTERVAL_SECS",  "30")
                                 put("SIM_RELAY_FLUSH_SECS",     "60")

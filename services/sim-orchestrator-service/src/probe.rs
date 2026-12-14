@@ -117,6 +117,12 @@ pub struct ProbePayload {
 
     /// Firmware version of the orchestrator.
     pub fw_version: heapless::String<16>,
+
+    /// Provenance of the readings: "live" (real AT probes of the modem) or
+    /// "simulated" (synthetic — dev/emulator/no UART). The platform must be
+    /// able to distinguish measured signal data from synthetic data; silently
+    /// mixing the two corrupts carrier-quality analytics.
+    pub probe_source: heapless::String<12>,
 }
 
 impl ProbePayload {

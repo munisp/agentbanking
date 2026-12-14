@@ -33,6 +33,8 @@ const simOrchestratorManager = {
       terminalId || null,          // falls back to Build.SERIAL in Kotlin
       process.env.EXPO_PUBLIC_SIM_ORCHESTRATOR_URL || "https://api.54agent.io",
       process.env.EXPO_PUBLIC_SIM_ORCHESTRATOR_KEY || "",
+      // Modem UART for live probing; leave unset to run in simulation mode
+      process.env.EXPO_PUBLIC_SIM_UART_PORT || null,
     );
   },
 

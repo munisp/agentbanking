@@ -24,11 +24,12 @@ class SIMOrchestratorModule(private val reactContext: ReactApplicationContext) :
      * @param apiKey     SIM orchestrator API key.
      */
     @ReactMethod
-    fun start(agentCode: String?, terminalId: String?, platformUrl: String?, apiKey: String?) {
+    fun start(agentCode: String?, terminalId: String?, platformUrl: String?, apiKey: String?, uartPort: String?) {
         val prefs = reactContext.getSharedPreferences("sim_config", 0).edit()
         agentCode?.let  { prefs.putString("agent_code",   it) }
         platformUrl?.let { prefs.putString("platform_url", it) }
         apiKey?.let     { prefs.putString("api_key",      it) }
+        uartPort?.let   { prefs.putString("sim_uart_port", it) }
         prefs.putString("terminal_id", terminalId ?: Build.SERIAL)
         prefs.apply()
 

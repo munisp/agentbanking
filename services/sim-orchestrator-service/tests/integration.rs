@@ -5,7 +5,6 @@
 /// via the library path `sim_orchestrator::hal::*`.
 
 use heapless::String;
-use sim_hal_mock::{MockGpio, MockHttp, MockTimer, MockUart};
 use sim_orchestrator::hal::GpioHal;
 use sim_orchestrator::{
     mux::SimMux,
@@ -13,6 +12,126 @@ use sim_orchestrator::{
     relay::Relay,
     scorer::{compute_score, select_best},
 };
+
+// ── Mock HAL (inline — the original `sim-hal-mock` crate never existed) ──────
+
+mod mocks {
+    use sim_orchestrator::hal::{GpioHal, HalError, HttpHal, TimerHal, UartHal};
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+
+    /// Scripted UART: replays a fixed response byte stream to any command.
+    pub struct MockUart {
+        rx: VecDeque<u8>,
+        pub tx_log: Vec<u8>,
+    }
+
+    impl MockUart {
+        pub fn new_with_response(resp: &[u8]) -> Self {
+            MockUart { rx: resp.iter().copied().collect(), tx_log: Vec::new() }
+        }
+        pub fn new_csq(rssi: u8, ber: u8) -> Self {
+            Self::new_with_response(format!("\r\n+CSQ: {},{}\r\nOK\r\n", rssi, ber).as_bytes())
+        }
+        pub fn new_cereg(stat: u8) -> Self {
+            Self::new_with_response(format!("\r\n+CEREG: 0,{}\r\nOK\r\n", stat).as_bytes())
+        }
+        pub fn new_cops(name: &str) -> Self {
+            Self::new_with_response(format!("\r\n+COPS: 0,0,\"{}\",7\r\nOK\r\n", name).as_bytes())
+        }
+        pub fn new_cimi(imsi: &str) -> Self {
+            Self::new_with_response(format!("\r\n{}\r\nOK\r\n", imsi).as_bytes())
+        }
+    }
+
+    impl UartHal for MockUart {
+        fn write(&mut self, data: &[u8]) -> Result<(), HalError> {
+            self.tx_log.extend_from_slice(data);
+            Ok(())
+        }
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize, HalError> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            match self.rx.pop_front() {
+                Some(b) => {
+                    buf[0] = b;
+                    Ok(1)
+                }
+                None => Ok(0),
+            }
+        }
+        fn flush(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+    }
+
+    /// Mock monotonic timer: delay_ms advances the clock.
+    pub struct MockTimer {
+        now: Cell<u64>,
+    }
+
+    impl MockTimer {
+        pub fn new() -> Self {
+            MockTimer { now: Cell::new(0) }
+        }
+    }
+
+    impl TimerHal for MockTimer {
+        fn now_ms(&self) -> u64 {
+            self.now.get()
+        }
+        fn delay_ms(&self, ms: u32) {
+            self.now.set(self.now.get() + ms as u64);
+        }
+    }
+
+    /// Mock GPIO: 256-pin state array.
+    pub struct MockGpio {
+        pins: [bool; 256],
+    }
+
+    impl MockGpio {
+        pub fn new() -> Self {
+            MockGpio { pins: [false; 256] }
+        }
+    }
+
+    impl GpioHal for MockGpio {
+        fn set_pin(&mut self, pin: u8, high: bool) -> Result<(), HalError> {
+            self.pins[pin as usize] = high;
+            Ok(())
+        }
+        fn get_pin(&self, pin: u8) -> Result<bool, HalError> {
+            Ok(self.pins[pin as usize])
+        }
+    }
+
+    /// Mock HTTP: returns a configured status code, records posted bodies.
+    pub struct MockHttp {
+        status: u16,
+        pub posts: Vec<(String, String)>,
+    }
+
+    impl MockHttp {
+        pub fn new(status: u16) -> Self {
+            MockHttp { status, posts: Vec::new() }
+        }
+    }
+
+    impl HttpHal for MockHttp {
+        fn post_json(&mut self, url: &str, body: &str) -> Result<u16, HalError> {
+            self.posts.push((url.to_string(), body.to_string()));
+            if (200..300).contains(&self.status) {
+                Ok(self.status)
+            } else {
+                Err(HalError::HttpError(self.status))
+            }
+        }
+    }
+}
+
+use mocks::{MockGpio, MockHttp, MockTimer, MockUart};
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -40,6 +159,7 @@ fn make_payload(agent: &str, readings: [SimReading; 4]) -> ProbePayload {
         readings,
         selected_slot: 0,
         fw_version: String::try_from("1.0.0").unwrap(),
+        probe_source: String::try_from("simulated").unwrap(),
     }
 }
 

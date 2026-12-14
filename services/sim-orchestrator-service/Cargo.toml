@@ -15,6 +15,7 @@ default = ["std"]
 std = [
     "dep:tokio",
     "dep:reqwest",
+    "dep:libc",
     "serde_json/std",
     "serde/std",
 ]
@@ -28,6 +29,7 @@ serde_json = "1"
 # std-only deps
 tokio = { version = "1", features = ["full"], optional = true }
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false, optional = true }
+libc = { version = "0.2", optional = true }
 
 # Logging — uses defmt for no_std, log/env_logger for std
 log = { version = "0.4", default-features = false }

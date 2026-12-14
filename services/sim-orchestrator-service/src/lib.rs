@@ -14,7 +14,10 @@
 
 pub mod conn;
 pub mod hal;
+#[cfg(feature = "std")]
+pub mod hal_std;
 pub mod mux;
+pub mod selector;
 pub mod probe;
 pub mod relay;
 pub mod scorer;

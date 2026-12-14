@@ -25,6 +25,20 @@ export class APIClient {
     return this.request('DELETE', endpoint);
   }
 
+  private sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  private async fetchWithTimeout(url: string, config: RequestInit, timeoutMs = 15000): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...config, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async request(method: string, endpoint: string, data?: any): Promise<any> {
     const token = await AsyncStorage.getItem('auth_token');
     const deviceId = await this.getDeviceId();
@@ -49,23 +63,33 @@ export class APIClient {
       config.body = JSON.stringify(data);
     }
 
-    try {
-      const startTime = Date.now();
-      const response = await fetch(`${this.baseURL}${endpoint}`, config);
-      const endTime = Date.now();
+    // Reads are retried on network failure; writes are not auto-retried to avoid
+    // duplicate funds movement. Write replay belongs to the explicit offline queue.
+    const attempts = method === 'GET' ? 2 : 1;
+    let lastError: any = null;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        const startTime = Date.now();
+        const response = await this.fetchWithTimeout(`${this.baseURL}${endpoint}`, config);
+        const endTime = Date.now();
 
-      AnalyticsService.trackPerformance(`api_${method.toLowerCase()}_${endpoint}`, endTime - startTime, 'ms');
+        AnalyticsService.trackPerformance(`api_${method.toLowerCase()}_${endpoint}`, endTime - startTime, 'ms');
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const responseData = await response.json();
+        return { data: responseData, status: response.status };
+      } catch (error) {
+        lastError = error;
+        if (attempt + 1 < attempts) {
+          await this.sleep(400 * (attempt + 1));
+        }
       }
-
-      const responseData = await response.json();
-      return { data: responseData, status: response.status };
-    } catch (error) {
-      AnalyticsService.trackError('api_request_failed', error);
-      throw error;
     }
+    AnalyticsService.trackError('api_request_failed', lastError);
+    throw lastError;
   }
 
   private async getDeviceId(): Promise<string> {

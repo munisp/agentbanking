@@ -248,8 +248,13 @@ class OfflineTransactionQueue:
     """Local store-and-forward queue for offline POS transactions.
     Persists queued transactions to a local JSON file so they survive restarts."""
 
-    def __init__(self, queue_file: str = "/tmp/pos_offline_queue.json"):
-        self.queue_file = queue_file
+    def __init__(self, queue_file: str = ""):
+        # Durable location is operator-configurable; /tmp is not safe for queued
+        # funds because containers/pods can lose it. Default is a local data dir.
+        self.queue_file = queue_file or os.getenv(
+            "POS_OFFLINE_QUEUE_FILE", "./data/pos_offline_queue.json"
+        )
+        os.makedirs(os.path.dirname(self.queue_file) or ".", exist_ok=True)
         self._queue: List[Dict[str, Any]] = []
         self._load()
 
@@ -367,16 +372,16 @@ class POSIntegrationService:
         try:
             redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
             self.redis_client = await aioredis.from_url(redis_url)
-            
-            asyncio.create_task(self._device_discovery_loop())
-            asyncio.create_task(self._device_monitoring_loop())
-            asyncio.create_task(self._offline_sync_loop())
-            
-            logger.info("POS Integration Service initialized successfully")
-            
+            logger.info("POS Integration Service Redis connected")
         except Exception as e:
-            logger.error(f"Failed to initialize POS Integration Service: {e}")
+            logger.error(f"POS Integration Service Redis unavailable: {e}")
             self.redis_client = None
+
+        # Offline/device loops must start even when Redis is unavailable.
+        asyncio.create_task(self._device_discovery_loop())
+        asyncio.create_task(self._device_monitoring_loop())
+        asyncio.create_task(self._offline_sync_loop())
+        logger.info("POS Integration Service initialized")
     
     async def _check_idempotency(self, idempotency_key: str, db) -> Optional[PaymentResponse]:
         """Check if a request with this idempotency key was already processed.
@@ -1693,13 +1698,20 @@ class POSIntegrationService:
             db.close()
     
     async def _check_connectivity(self) -> bool:
-        """Check if we can reach external payment gateways."""
-        try:
-            async with httpx.AsyncClient() as client:
-                resp = await client.get("https://api.stripe.com/v1", timeout=5.0)
-                return resp.status_code in (200, 401, 403)
-        except Exception:
-            return False
+        """Check reachability of our own edge/ledger, not an arbitrary processor."""
+        probe_urls = os.getenv(
+            "POS_CONNECTIVITY_PROBE_URLS",
+            "https://api.54agent.io/health,https://54agent.upi.dev/health",
+        ).split(",")
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            for url in [u.strip() for u in probe_urls if u.strip()]:
+                try:
+                    resp = await client.get(url)
+                    if resp.status_code < 500:
+                        return True
+                except Exception:
+                    continue
+        return False
 
     async def _offline_sync_loop(self):
         """Background loop that drains the offline queue when connectivity returns."""

@@ -1,0 +1,89 @@
+name: security-patch-pipeline
+
+# Round-18: compress the patch window to hours, not days.
+# Context: AI-accelerated exploitation (NemesIIS pattern) begins ~24h after
+# patch disclosure — a weekly cadence is no longer adequate for
+# internet-facing services.
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"   # twice daily vulnerability scan
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ── 1. Vulnerability scan of security-critical services ──────────────────
+  vuln-scan:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: sim-orchestrator, path: services/sim-orchestrator-service, type: rust }
+          - { name: pos-integration,  path: services/pos-integration,          type: python }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust dependency audit (cargo audit)
+        if: matrix.type == 'rust'
+        working-directory: ${{ matrix.path }}
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --deny warnings
+
+      - name: Python dependency audit (pip-audit)
+        if: matrix.type == 'python'
+        working-directory: ${{ matrix.path }}
+        run: |
+          pip install pip-audit
+          for req in requirements.txt requirements_secure.txt; do
+            [ -f "$req" ] && pip-audit -r "$req" --strict || true
+          done
+
+      - name: Filesystem vulnerability scan (trivy)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: ${{ matrix.path }}
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+
+  # ── 2. Auto-merge safe dependency patch PRs ──────────────────────────────
+  # Dependabot patch/minor updates auto-merge once required checks pass.
+  # Major updates always require human review.
+  dependabot-automerge:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
+    permissions:
+      pull-requests: write
+      contents: write
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Auto-approve patch and minor updates
+        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+        run: gh pr review --approve "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Enable squash auto-merge (waits for required checks)
+        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Flag major updates for human review
+        if: steps.metadata.outputs.update-type == 'version-update:semver-major'
+        run: |
+          gh pr comment "$PR_URL" --body "Major version update — requires manual review and regression testing before merge (auto-merge disabled for majors by policy)."
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

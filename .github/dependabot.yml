@@ -21,23 +21,18 @@ updates:
       prefix-development: "chore(dev-deps)"
       include: "scope"
     groups:
-      # Group all Radix UI updates together
       radix-ui:
         patterns:
           - "@radix-ui/*"
-      # Group all tRPC updates together
       trpc:
         patterns:
           - "@trpc/*"
-      # Group all AWS SDK updates together
       aws-sdk:
         patterns:
           - "@aws-sdk/*"
-      # Group all Drizzle ORM updates together
       drizzle:
         patterns:
           - "drizzle-*"
-      # Group all Vitest/testing updates together
       testing:
         patterns:
           - "vitest"
@@ -45,7 +40,6 @@ updates:
           - "playwright"
           - "@playwright/*"
     ignore:
-      # Pin major versions manually to avoid breaking changes
       - dependency-name: "react"
         update-types: ["version-update:semver-major"]
       - dependency-name: "react-dom"
@@ -249,3 +243,49 @@ updates:
       - "security"
     commit-message:
       prefix: "chore(actions)"
+
+  # ── Rust (SIM orchestrator — internet-adjacent POS connectivity) ─────────
+  # Daily: AI-accelerated exploit windows are now ~24h post-disclosure.
+  - package-ecosystem: "cargo"
+    directory: "/services/sim-orchestrator-service"
+    schedule:
+      interval: "daily"
+      time: "05:00"
+      timezone: "Africa/Lagos"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "rust"
+      - "security"
+    commit-message:
+      prefix: "chore(cargo-deps)"
+
+  # ── Python (POS integration — payment path) ───────────────────────────────
+  - package-ecosystem: "pip"
+    directory: "/services/pos-integration"
+    schedule:
+      interval: "daily"
+      time: "05:00"
+      timezone: "Africa/Lagos"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "python"
+      - "security"
+    commit-message:
+      prefix: "chore(py-deps)"
+
+  # ── npm (POS agent Android app) ───────────────────────────────────────────
+  - package-ecosystem: "npm"
+    directory: "/uis/agent_uis/pos-agent-app"
+    schedule:
+      interval: "daily"
+      time: "05:00"
+      timezone: "Africa/Lagos"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "javascript"
+      - "security"
+    commit-message:
+      prefix: "chore(deps)"

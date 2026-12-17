@@ -1,234 +1,94 @@
 version: 2
 
+# Round-19: repo-wide coverage. Previous config covered only ~12 of 650+
+# manifests (345 requirements.txt, 93 Cargo.toml, 186 go.mod, 566 Dockerfiles,
+# 20 package.json). Glob `directories` now covers every manifest in the repo.
+# Security-critical payment/connectivity paths stay at DAILY cadence;
+# everything else runs weekly.
+
 updates:
-  # ── Node.js / npm (main web app) ─────────────────────────────────────────
-  - package-ecosystem: "npm"
-    directory: "/"
+  # ── Repo-wide ecosystems (glob: every manifest, including future services) ─
+  - package-ecosystem: "pip"
+    directories:
+      - "/**"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "06:00"
       timezone: "Africa/Lagos"
-    open-pull-requests-limit: 10
-    reviewers:
-      - "54link-platform"
-    labels:
-      - "dependencies"
-      - "javascript"
-      - "security"
+    open-pull-requests-limit: 20
+    labels: ["dependencies", "python", "security"]
+    commit-message:
+      prefix: "chore(py-deps)"
+
+  - package-ecosystem: "cargo"
+    directories:
+      - "/**"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Africa/Lagos"
+    open-pull-requests-limit: 20
+    labels: ["dependencies", "rust", "security"]
+    commit-message:
+      prefix: "chore(cargo-deps)"
+
+  - package-ecosystem: "gomod"
+    directories:
+      - "/**"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Africa/Lagos"
+    open-pull-requests-limit: 20
+    labels: ["dependencies", "go", "security"]
+    commit-message:
+      prefix: "chore(go-deps)"
+
+  - package-ecosystem: "npm"
+    directories:
+      - "/**"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Africa/Lagos"
+    open-pull-requests-limit: 20
+    labels: ["dependencies", "javascript", "security"]
     commit-message:
       prefix: "chore(deps)"
-      prefix-development: "chore(dev-deps)"
-      include: "scope"
     groups:
       radix-ui:
-        patterns:
-          - "@radix-ui/*"
+        patterns: ["@radix-ui/*"]
       trpc:
-        patterns:
-          - "@trpc/*"
+        patterns: ["@trpc/*"]
       aws-sdk:
-        patterns:
-          - "@aws-sdk/*"
+        patterns: ["@aws-sdk/*"]
       drizzle:
-        patterns:
-          - "drizzle-*"
+        patterns: ["drizzle-*"]
       testing:
-        patterns:
-          - "vitest"
-          - "@vitest/*"
-          - "playwright"
-          - "@playwright/*"
+        patterns: ["vitest", "@vitest/*", "playwright", "@playwright/*"]
     ignore:
       - dependency-name: "react"
         update-types: ["version-update:semver-major"]
       - dependency-name: "react-dom"
         update-types: ["version-update:semver-major"]
 
-  # ── Go (MDM compliance engine) ────────────────────────────────────────────
-  - package-ecosystem: "gomod"
-    directory: "/services/go/mdm-compliance-engine"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "go"
-      - "security"
-    commit-message:
-      prefix: "chore(go-deps)"
-
-  # ── Go (MDM geofence service) ─────────────────────────────────────────────
-  - package-ecosystem: "gomod"
-    directory: "/services/go/mdm-geofence-service"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "go"
-      - "security"
-    commit-message:
-      prefix: "chore(go-deps)"
-
-  # ── Go (OTA service) ──────────────────────────────────────────────────────
-  - package-ecosystem: "gomod"
-    directory: "/server/ota-service"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "go"
-      - "security"
-    commit-message:
-      prefix: "chore(go-deps)"
-
-  # ── Python (CBN reporting engine) ─────────────────────────────────────────
-  - package-ecosystem: "pip"
-    directory: "/services/python/cbn-reporting-engine"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "python"
-      - "security"
-    commit-message:
-      prefix: "chore(py-deps)"
-
-  # ── Python (payment gateway service) ─────────────────────────────────────
-  - package-ecosystem: "pip"
-    directory: "/services/python/payment-gateway-service"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "python"
-      - "security"
-    commit-message:
-      prefix: "chore(py-deps)"
-
-  # ── Python (fraud detection service) ─────────────────────────────────────
-  - package-ecosystem: "pip"
-    directory: "/services/python/fraud-detection-service"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "python"
-      - "security"
-    commit-message:
-      prefix: "chore(py-deps)"
-
-  # ── Python (ML risk scoring) ──────────────────────────────────────────────
-  - package-ecosystem: "pip"
-    directory: "/services/python/ml-risk-scoring"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "python"
-      - "security"
-    commit-message:
-      prefix: "chore(py-deps)"
-
-  # ── Docker (all Dockerfiles in services) ─────────────────────────────────
   - package-ecosystem: "docker"
-    directory: "/services/go/mdm-compliance-engine"
+    directories:
+      - "/**"
     schedule:
       interval: "weekly"
       day: "wednesday"
       time: "06:00"
       timezone: "Africa/Lagos"
-    labels:
-      - "dependencies"
-      - "docker"
-      - "security"
+    open-pull-requests-limit: 20
+    labels: ["dependencies", "docker", "security"]
     commit-message:
       prefix: "chore(docker)"
 
-  - package-ecosystem: "docker"
-    directory: "/services/go/mdm-geofence-service"
-    schedule:
-      interval: "weekly"
-      day: "wednesday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    labels:
-      - "dependencies"
-      - "docker"
-      - "security"
-    commit-message:
-      prefix: "chore(docker)"
-
-  - package-ecosystem: "docker"
-    directory: "/services/python/cbn-reporting-engine"
-    schedule:
-      interval: "weekly"
-      day: "wednesday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    labels:
-      - "dependencies"
-      - "docker"
-      - "security"
-    commit-message:
-      prefix: "chore(docker)"
-
-  - package-ecosystem: "docker"
-    directory: "/services/python/payment-gateway-service"
-    schedule:
-      interval: "weekly"
-      day: "wednesday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    labels:
-      - "dependencies"
-      - "docker"
-      - "security"
-    commit-message:
-      prefix: "chore(docker)"
-
-  - package-ecosystem: "docker"
-    directory: "/services/python/fraud-detection-service"
-    schedule:
-      interval: "weekly"
-      day: "wednesday"
-      time: "06:00"
-      timezone: "Africa/Lagos"
-    labels:
-      - "dependencies"
-      - "docker"
-      - "security"
-    commit-message:
-      prefix: "chore(docker)"
-
-  # ── GitHub Actions ────────────────────────────────────────────────────────
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -237,15 +97,12 @@ updates:
       time: "06:00"
       timezone: "Africa/Lagos"
     open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "github-actions"
-      - "security"
+    labels: ["dependencies", "github-actions", "security"]
     commit-message:
       prefix: "chore(actions)"
 
-  # ── Rust (SIM orchestrator — internet-adjacent POS connectivity) ─────────
-  # Daily: AI-accelerated exploit windows are now ~24h post-disclosure.
+  # ── Daily cadence for internet-facing / payment-path services ────────────
+  # (AI-accelerated exploit windows are ~24h post-disclosure)
   - package-ecosystem: "cargo"
     directory: "/services/sim-orchestrator-service"
     schedule:
@@ -253,14 +110,10 @@ updates:
       time: "05:00"
       timezone: "Africa/Lagos"
     open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "rust"
-      - "security"
+    labels: ["dependencies", "rust", "security", "hotpath"]
     commit-message:
       prefix: "chore(cargo-deps)"
 
-  # ── Python (POS integration — payment path) ───────────────────────────────
   - package-ecosystem: "pip"
     directory: "/services/pos-integration"
     schedule:
@@ -268,14 +121,10 @@ updates:
       time: "05:00"
       timezone: "Africa/Lagos"
     open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "python"
-      - "security"
+    labels: ["dependencies", "python", "security", "hotpath"]
     commit-message:
       prefix: "chore(py-deps)"
 
-  # ── npm (POS agent Android app) ───────────────────────────────────────────
   - package-ecosystem: "npm"
     directory: "/uis/agent_uis/pos-agent-app"
     schedule:
@@ -283,9 +132,6 @@ updates:
       time: "05:00"
       timezone: "Africa/Lagos"
     open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "javascript"
-      - "security"
+    labels: ["dependencies", "javascript", "security", "hotpath"]
     commit-message:
       prefix: "chore(deps)"
